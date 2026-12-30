@@ -120,6 +120,27 @@ def test_lifecycle_button_passes_endpoint_identity(client, monkeypatch):
     assert calls == ['endpoint:local-main']
 
 
+def test_docker_selection_persists_and_survives_a_missing_target(client, monkeypatch):
+    from backends.docker_vllm import configured_containers
+    backend = main.controller._deps.agent_context.primary_backends["vllm"]
+    monkeypatch.setattr(backend, "docker_targets", configured_containers("local-llm"))
+    url = "/api/runtime/llm-connections"
+    current = client.get(url).json()
+    assert "docker:local-llm" in {row["id"] for row in current["management_targets"]}
+    record = dict(provider="vllm", base_url="http://127.0.0.1:31031/v1",
+                  model="lab-model", management_id="docker:local-llm")
+    path = url + "/endpoints/lab"
+    assert client.put(path, json={**record, "management_id": "docker:unlisted"}).status_code == 400
+    assert client.put(path, json=record).status_code == 200
+    for targets in (configured_containers("local-llm"), {}):
+        monkeypatch.setattr(backend, "docker_targets", targets)
+        monkeypatch.setattr(main, "_connection_service", None)
+        restored = client.get(url).json()
+        assert not restored["load_error"]
+        assert restored["profiles"] == current["profiles"]
+        assert next(row for row in restored["endpoints"] if row["id"] == "lab")["management_id"] == "docker:local-llm"
+
+
 def test_endpoint_token_can_enable_api_without_legacy_global_key(client, monkeypatch):
     monkeypatch.setattr(main, '_read_openai_api_key_from_local_env', lambda: ('', 'none'))
     settings = client.get('/api/runtime/llm-connections').json()
@@ -177,6 +198,7 @@ def test_model_lifecycle_blocks_connection_edits_and_releases_on_cancel(client, 
         try:
             await started.wait()
             assert service.is_busy()
+            assert service.model_action == {"model": "endpoint:local-main", "operation": "load"}
             with pytest.raises(RuntimeError):
                 service.save_endpoint('concurrent', {'provider': 'vllm',
                     'base_url': 'http://other.test/v1', 'model': 'other'})
@@ -186,5 +208,6 @@ def test_model_lifecycle_blocks_connection_edits_and_releases_on_cancel(client, 
             with pytest.raises(asyncio.CancelledError):
                 await job
         assert not service.is_busy()
+        assert service.model_action is None
         assert not main.controller._deps.agent_context.llm_lease.status()['active']
     asyncio.run(scenario())

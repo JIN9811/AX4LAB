@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import logging
 import mimetypes
 from pathlib import Path
 import secrets
@@ -12,9 +13,12 @@ import threading
 import time
 from urllib.parse import urlsplit, parse_qs, unquote
 from .model import CATALOG, GROUPS, ARMS, validate, to_xml, from_xml, InvalidTask
+from . import vla, skill_api
+from .auto_reset import AutoReset
 from .store import TaskStore, Conflict
 from .stl_library import StlLibrary, MAX_STL_BYTES
 from .runs import RunController
+from .task_calls import call_revisions
 from .connector import ConnectorUnavailable, GRASP_BACKENDS, GRASP_LOAD_PATHS, camera_args, capture_args, recovery_args
 from .mtc_graph import load_transfer_graph
 from .target_gateway import BackendTransport, GatewayError, RawBody, TARGETS
@@ -47,6 +51,11 @@ def make_server(address, store, runs, runtime, static_dir, *, restart_bt=None, t
             yield
         finally:
             workflow_or_grasp_change.release()
+
+    def recorder(packet):
+        return skill_api.request(store.path, packet)
+
+    collection = AutoReset(store, runs, recorder, reserve_workflow_or_grasp_change)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = 'RebotTasks/1'
@@ -138,8 +147,46 @@ def make_server(address, store, runs, runtime, static_dir, *, restart_bt=None, t
                     return self.upload_stl(url.query)
                 query = parse_qs(url.query)
                 data = self.body() if method in ('POST', 'PUT', 'PATCH', 'DELETE') else {}
+                if method == 'GET' and path == '/api/skills/handoff':
+                    run_id = query.get('run_id', [''])[0]
+                    if query.get('recovery') == ['table']:
+                        return self.respond(200, {'enabled': collection.table_return_enabled(run_id)})
+                    view = collection.handoff(run_id, ready=query.get('ready') == ['1'])
+                    return self.respond(200, {'view': view})
+                if path == '/api/skills' and method in ('GET','POST'):
+                    packet = {'command':'status'} if method == 'GET' else data
+                    command = packet.get('command')
+                    if command == 'auto_start':
+                        with collection.lock, reserve_workflow_or_grasp_change():
+                            health = runtime.health()
+                            if health.get('mode') != 'planning' or health.get('environment','physical') != 'physical':
+                                raise Conflict('Choose the physical planning target to record episodes.')
+                            collection.start(packet, recorder({'command':'status'}))
+                    elif command == 'auto_stop':
+                        collection.stop(packet.get('id'))
+                    elif command == 'arm':
+                        with collection.lock:
+                            if collection.status()['active']:
+                                raise Conflict('Automatic collection is active.')
+                            saved = store.get(packet.get('task_id'))
+                            if saved['revision'] != packet.get('revision'):
+                                raise Conflict('Reload the saved task before arming.')
+                            if runs.current():
+                                raise Conflict('Arm recording before starting the next task.')
+                            return self.respond(200, recorder(packet))
+                    elif command != 'status':
+                        if collection.status()['active'] and command not in ('detail','frame','preview','stop'):
+                            raise Conflict('Finish the collection before editing its dataset.')
+                        return self.respond(200, recorder(packet))
+                    return self.respond(200, dict(recorder({'command':'status'}), collection=collection.status()))
                 if method == 'GET':
                     if path == '/api/session': return self.respond(200, {'token': token})
+                    if path == '/api/vla/options':
+                        try:
+                            options = vla.request(store.path, {'command': 'options'})
+                        except (OSError, ValueError):
+                            options = {'state': 'offline', 'models': [], 'targets': {}}
+                        return self.respond(200, options)
                     if path == '/api/status': return self.respond(200, status())
                     if path == '/api/catalog': return self.respond(200, {'nodes': CATALOG, 'groups': GROUPS, 'arms': ARMS})
                     if path == '/api/states': return self.respond(200, runtime.states())
@@ -147,6 +194,7 @@ def make_server(address, store, runs, runtime, static_dir, *, restart_bt=None, t
                     if path == '/api/connector': return self.respond(200, runtime.connector())
                     if path == '/api/grasp/stls': return self.respond(200, stls.list())
                     if path == '/api/grasp/models/status': return self.respond(200, runtime.grasp_model_status())
+                    if path == '/api/grasp/alignment': return self.respond(200, runtime.alignment_status())
                     if path == '/api/grasp/cameras': return self.respond(200, runtime.camera_status())
                     if path == '/api/mtc/status': return self.respond(200, runtime.mtc_transfer_status())
                     if path == '/api/mtc/recovery':
@@ -163,9 +211,17 @@ def make_server(address, store, runs, runtime, static_dir, *, restart_bt=None, t
                         archived = query.get('archived', ['false'])
                         if len(archived) != 1 or archived[0] not in ('false', 'true', 'all'):
                             raise ValueError('archived must be false, true, or all.')
-                        return self.respond(200, {'tasks': store.list({'false': False, 'true': True, 'all': None}[archived[0]])})
+                        with store.lock:
+                            listing = {'tasks': store.list({'false': False, 'true': True, 'all': None}[archived[0]])}
+                            if archived[0] == 'all':
+                                listing['projects'] = store.projects()
+                        return self.respond(200, listing)
                     if path == '/api/runs': return self.respond(200, {'runs': runs.list()})
-                    if len(parts) == 3 and parts[:2] == ['api', 'tasks']: return self.respond(200, store.get(parts[2]))
+                    if len(parts) == 3 and parts[:2] == ['api', 'tasks']:
+                        if query.get('resolved') == ['1']:
+                            saved, calls = store.execution_snapshot(parts[2])
+                            return self.respond(200, {**saved, 'call_revisions': call_revisions(calls)})
+                        return self.respond(200, store.get(parts[2]))
                     if len(parts) == 4 and parts[:2] == ['api', 'tasks'] and parts[3] == 'xml': return self.respond(200, to_xml(store.get(parts[2])['task']), 'application/xml')
                     if len(parts) == 3 and parts[:2] == ['api', 'runs']: return self.respond(200, runs.get(parts[2]))
                     if not path.startswith('/api/'):
@@ -176,6 +232,12 @@ def make_server(address, store, runs, runtime, static_dir, *, restart_bt=None, t
                 elif method == 'PATCH' and path == '/api/recovery/config':
                     recovery_args(data,config=True)
                     return self.respond(200,runtime.configure_recovery(data['enabled']))
+                elif method == 'POST' and path == '/api/grasp/alignment':
+                    with collection.lock, reserve_workflow_or_grasp_change():
+                        if runs.current() or collection.state['active']:
+                            raise Conflict('Finish the active task or recording before aligning')
+                        result = runtime.align_printers(data)
+                    return self.respond(202, result)
                 elif method == 'PATCH' and len(parts) == 4 and parts[:3] == ['api', 'grasp', 'cameras']:
                     mode = camera_args(parts[3], data)
                     with reserve_workflow_or_grasp_change():
@@ -184,7 +246,7 @@ def make_server(address, store, runs, runtime, static_dir, *, restart_bt=None, t
                         result = runtime.configure_camera(parts[3], mode)
                     return self.respond(200, result)
                 elif method == 'PUT' and len(parts) == 3 and parts[:2] == ['api', 'tasks']:
-                    saved = store.save(parts[2], data['task'], data['revision'])
+                    saved = store.save(parts[2], data['task'], data['revision'], project_id=data.get('project_id'))
                     if hasattr(store, 'refresh_hints'):
                         store.refresh_hints()
                     return self.respond(200, saved)
@@ -196,6 +258,10 @@ def make_server(address, store, runs, runtime, static_dir, *, restart_bt=None, t
                     stls.delete(parts[3])
                     return self.respond(200, {'deleted': parts[3]})
                 elif method == 'POST':
+                    if path == '/api/tasks/projects':
+                        if not isinstance(data, dict):
+                            raise ValueError('Expected a project operation.')
+                        return self.respond(200, store.edit_projects(data))
                     if path == '/api/grasp/specimen/reset':
                         if data:
                             raise ValueError('Specimen reset requires an empty request body.')
@@ -265,7 +331,12 @@ def make_server(address, store, runs, runtime, static_dir, *, restart_bt=None, t
                     if path == '/api/validate':
                         draft = data.get('draft', False)
                         if type(draft) is not bool: raise ValueError('draft must be a boolean.')
-                        try: return self.respond(200, {'valid': True, 'errors': [], 'xml': to_xml(data['task'], require_mtc_path=not draft)})
+                        try:
+                            task = data['task']
+                            if not draft:
+                                validate(task)
+                                task, _ = store.resolve(task)
+                            return self.respond(200, {'valid': True, 'errors': [], 'xml': to_xml(task, require_mtc_path=not draft)})
                         except InvalidTask as exc: return self.respond(200, {'valid': False, 'errors': exc.errors, 'xml': ''})
                     if path == '/api/import':
                         if data['format'] == 'xml': task = from_xml(data['content'])
@@ -274,7 +345,11 @@ def make_server(address, store, runs, runtime, static_dir, *, restart_bt=None, t
                         return self.respond(200, {'task': task})
                     if path == '/api/runs':
                         with reserve_workflow_or_grasp_change():
+                            if collection.status()['active']:
+                                raise Conflict('Automatic collection is active.')
                             context = {'research': data['research']} if 'research' in data else {}
+                            if 'call_revisions' in data:
+                                context['expected_calls'] = data['call_revisions']
                             if 'scene_retry' in data:
                                 if not data['scene_retry'] or 'research' not in data:
                                     raise Conflict('Expected reviewed research run.')
@@ -286,6 +361,8 @@ def make_server(address, store, runs, runtime, static_dir, *, restart_bt=None, t
                             run = runs.start(data['task_id'], data['revision'], data['mode'], **context)
                         return self.respond(200, run)
                     if len(parts) == 4 and parts[:2] == ['api', 'runs']:
+                        if parts[3] == 'instruction':
+                            return self.respond(200, runs.change_instruction(parts[2], data))
                         if parts[3] in ('pause', 'resume'):
                             if data:
                                 raise ValueError('Pause and resume require an empty request body.')
@@ -308,7 +385,30 @@ def make_server(address, store, runs, runtime, static_dir, *, restart_bt=None, t
         def do_PATCH(self): self.route('PATCH')
         def do_DELETE(self): self.route('DELETE')
         def do_OPTIONS(self): self.respond(403, {'error': 'Cross-origin requests are not allowed.'})
-    server = ThreadingHTTPServer(address, Handler); server.daemon_threads = True
+    class ConsoleServer(ThreadingHTTPServer):
+        feedback_worker = None
+
+        def service_actions(self):
+            # Keep HTTP, ROS callbacks and recording responsive during service waits.
+            pending = getattr(runtime, 'idle_feedback_due', None)
+            if (not callable(pending) or not pending() or collection.status()['active']
+                    or (self.feedback_worker and self.feedback_worker.is_alive()) or runs.current()):
+                return
+            self.feedback_worker = threading.Thread(target=self._recover_feedback,
+                                                    name='mtc-can-recovery', daemon=True)
+            self.feedback_worker.start()
+
+        def _recover_feedback(self):
+            try:
+                with reserve_workflow_or_grasp_change():
+                    if not runs.current() and not collection.status()['active']:
+                        runtime.recover_idle_feedback()
+            except Conflict:
+                return  # A concurrent user or workflow operation owns the lease.
+            except ConnectorUnavailable as error:
+                logging.getLogger(__name__).info('CAN recovery waiting: %s', error)
+
+    server = ConsoleServer(address, Handler); server.daemon_threads = True
     return server
 
 

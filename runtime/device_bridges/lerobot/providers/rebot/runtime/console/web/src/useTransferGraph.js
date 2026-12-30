@@ -1,15 +1,16 @@
 import {useEffect,useMemo,useState} from 'react';
 import {keepSnapshot} from './pollSnapshot';
 import {api} from './api';
-import {authoredMtcGraph,layoutMtcGraph,matchesTransfer} from './mtcGraph';
+import {authoredMtcGraph,layoutMtcGraph,matchesTransfer,transferProgress,workerPhase} from './mtcGraph';
 import {isMtcDraft,isMtcSpec} from './mtcSpec';
 
-export default function useTransferGraph({transfer,taskId,revision,dirty,run,selectedRun}) {
- const visible = !!transfer;
+export default function useTransferGraph({transfer,liveTransfer,taskId,revision,dirty,run,selectedRun,includeDefinition=false}) {
+ const watch = liveTransfer??transfer;
+ const visible = !!watch;
  const printerPick = transfer?.type === 'MtcPrinterPick';
- const useDefinition = visible && !printerPick;
+ const useDefinition = includeDefinition || (!!transfer && !printerPick) || (!!liveTransfer&&!liveTransfer.params.mtc);
  const active = visible && !dirty && run?.task_id === taskId && run.revision === revision
-   && run.mode === 'planning' && run.status === 'RUNNING' && run.node_states?.[transfer.id] === 'RUNNING';
+   && run.mode === 'planning' && run.status === 'RUNNING' && run.node_states?.[watch.id] === 'RUNNING';
  const [definition,setDefinition] = useState(null);
  const [status,setStatus] = useState(undefined);
 
@@ -36,29 +37,34 @@ export default function useTransferGraph({transfer,taskId,revision,dirty,run,sel
    try {
     const result = await api.transferStatus(AbortSignal.any([controller.signal,AbortSignal.timeout(2000)]));
     if (controller.signal.aborted) return;
-    // A worker publishes the same solved graph throughout a job's motion phases.
+    // Preserve stable graphs, but let a solved graph replace an early preview.
     setStatus(previous=>{
      const next=previous?.job_id===result?.job_id&&previous?.mtc_graph&&result?.mtc_graph
-      ?{...result,mtc_graph:previous.mtc_graph}:result;
+      ?{...result,mtc_graph:keepSnapshot(result.mtc_graph)(previous.mtc_graph)}:result;
      return keepSnapshot(next)(previous);
     });
    } catch {
     if (controller.signal.aborted) return;
     setStatus(null);
    }
-   timer = setTimeout(poll,active ? 600 : 2000);
+   timer = setTimeout(poll,active ? 300 : 2000);
   };
   poll();
   return ()=>{controller.abort();clearTimeout(timer);};
- },[active,visible]);
+ },[active,visible,watch?.id,run?.id]);
 
  const params = printerPick ? {...transfer.params,source:transfer.params.printer,destination:'held_home'} : transfer?.params;
  const matchingRun = [run,selectedRun].find(item=>item?.task_id===taskId && item.revision===revision);
- const matches = visible && !dirty && matchesTransfer(status,taskId,revision,params,transfer.id)
+ const matches = !!transfer && !dirty && matchesTransfer(status,taskId,revision,params,transfer.id)
+  && (!matchingRun?.id || !status.run_id || matchingRun.id===status.run_id)
   && (!printerPick || (status.node_id===transfer.id && (!matchingRun || status.run_id===matchingRun.id)));
+ const live = active && status?.available && status.busy && (!status.run_id||status.run_id===run.id);
+ const current = live && liveTransfer && matchesTransfer(status,taskId,revision,liveTransfer.params,liveTransfer.id);
  const solution = matches && status.available ? status.mtc_graph : null;
  const solvedLayout = useMemo(()=>layoutMtcGraph(solution),[solution]);
  const defaultMtc = useDefinition && isMtcSpec(definition?.editable)?definition.editable:null;
+ const progress = useMemo(()=>current?transferProgress(liveTransfer,defaultMtc,status):null,
+  [current,liveTransfer,defaultMtc,status?.phase,status?.mtc_graph]);
  const mtc = transfer?.params.mtc??defaultMtc;
  const layout = useMemo(()=>printerPick?solvedLayout:
   layoutMtcGraph(authoredMtcGraph(mtc,definition,solvedLayout?solution:null))??solvedLayout??layoutMtcGraph(definition),
@@ -71,7 +77,8 @@ export default function useTransferGraph({transfer,taskId,revision,dirty,run,sel
   statusUnavailable:status!==undefined&&status?.available!==true,
   stale:!!status?.mtc_graph && !matches,
   solution:solvedLayout ? solution : null,
-  phase:active && matches && status.available && status.busy ? status.phase?.replace(/^PRINTER_/,'') : null,
+  progress,
+  phase:live && matches && watch.id===transfer.id ? workerPhase(status.phase) : null,
   printerStatus:printerPick && matches && status.available ? status : null,
  };
 }

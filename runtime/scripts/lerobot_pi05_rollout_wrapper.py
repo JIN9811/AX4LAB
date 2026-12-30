@@ -89,6 +89,8 @@ def _install_atr_action_logger() -> None:
     OmxFollower.send_action = _logged_send_action
 
 
+from scripts.lerobot_vla_device import check_rollout_gpu
+check_rollout_gpu()
 install_omx_follower_runtime_units_patch()
 _install_atr_action_logger()
 install_live_depth_observation_patch()

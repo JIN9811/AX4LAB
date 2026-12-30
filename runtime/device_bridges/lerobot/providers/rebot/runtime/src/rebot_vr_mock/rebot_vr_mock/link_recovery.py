@@ -23,7 +23,7 @@ def awaiting_handoff(node):
             and isinstance(receipt, dict) and receipt.get("phase") == "feedback_restored"
             and receipt.get("restored") is True and not node.link.reported_fault
             and retained_feedback_gap(receipt.get("fault"), receipt.get("first_fault_timing"),
-                                      receipt.get("side_errors")))
+                                      receipt.get("side_errors"), new_reader=True))
 
 
 # These are the complete wire errors emitted by RSStatus, Linux and motorbridge.
@@ -36,6 +36,10 @@ _SINGLE_ARM = re.compile(r"Motor ([1-6]) on (can[0-9]+): no fresh mode 2 status"
 _READ_TIMEOUT = re.compile(
     r"robstride_get_param_f32_host_id failed: parameter 0x(?:7019|701[Bb]) "
     r"not received within 100ms for host_id 0x[Ff][Dd]"
+)
+_READ_QUEUE_FULL = re.compile(
+    r"robstride_get_param_f32_host_id failed: socketcan write failed: "
+    r"No buffer space available \(os error 105\)"
 )
 _STALE_SAMPLE = re.compile(
     r"Stale (?:gripper feedback: age=[0-9]+[.][0-9] ms"
@@ -55,7 +59,7 @@ def link_error(text):
 
 def feedback_gap(text):
     return isinstance(text, str) and any(pattern.fullmatch(text) for pattern in
-                                         (_MISSING, _READ_TIMEOUT, _STALE_SAMPLE))
+                                         (_MISSING, _READ_TIMEOUT, _READ_QUEUE_FULL, _STALE_SAMPLE))
 
 
 def link_incident(fault, first, errors, *, accepts=link_error):
@@ -68,13 +72,21 @@ def link_incident(fault, first, errors, *, accepts=link_error):
                 and first[side]["error"] == message and all(map(accepts, errors.values())))
 
 
-def retained_feedback_gap(fault, first, errors):
+def retained_feedback_gap(fault, first, errors, *, new_reader=False):
     """Recognize a previous reader timeout, including ACK followed by position timeout.
 
     A transport record may request a fresh observation, never power or motion.
     Preserve the verdict of any recorded motor, motion or non-transport failure.
     """
-    if not link_incident(fault, first, errors, accepts=feedback_gap):
+    def accepted(text):
+        # An offline USB reader may report ENXIO after a timeout. Only a
+        # replacement reader may inspect that incident. Never reuse the old
+        # socket or treat a failed MIT write as a position read.
+        return feedback_gap(text) or (new_reader and isinstance(text, str)
+                and text.startswith("robstride_get_param_f32_host_id failed:")
+                and bool(_REMOVED.fullmatch(text)))
+
+    if not link_incident(fault, first, errors, accepts=accepted):
         return False
     for row in first.values():
         extra = row.get("subsequent", [])
@@ -83,7 +95,7 @@ def retained_feedback_gap(fault, first, errors):
                 or not math.isfinite(row["timestamp"])):
             return False
         for event in [row, *extra]:
-            if not isinstance(event, dict) or not feedback_gap(event.get("error")):
+            if not isinstance(event, dict) or not accepted(event.get("error")):
                 return False
             state = event.get("at_fault", {})
             if not isinstance(state, dict):
@@ -96,7 +108,7 @@ def retained_feedback_gap(fault, first, errors):
                 return False
             failures = event.get("read_failures", [])
             if not isinstance(failures, list) or any(
-                    not isinstance(r, dict) or not feedback_gap(r.get("error")) for r in failures):
+                    not isinstance(r, dict) or not accepted(r.get("error")) for r in failures):
                 return False
     return True
 
@@ -261,6 +273,7 @@ class LinkRecovery:
         self.reader_restart = None
         self.reported_fault = None
         self.previous_blocked = False
+        self.idle_owner = None
         self.last_idle = self.anchor = None
         self.incomplete_frame = None
 
@@ -292,13 +305,15 @@ class LinkRecovery:
         if not self.last_idle or side not in SIDES or not idle_planning(node):
             return False
         frame, when, identity, anchor = self.last_idle
-        # Compare against the START of the failed tick. The SDK timeout itself
-        # can take 100 ms. This snapshot is never counted as fresh feedback.
+        # A scheduler stall can age out the whole position batch. For a typed
+        # read timeout use the last idle ACK only to compare unchanged targets.
+        # Recovery still needs three new complete ticks in the same sessions.
+        position = str(exc) == POSITION_TIMEOUT
         if (frame + 1 != node.frames or identity != fingerprint(node)
                 or node.hold_requested != anchor["requested"]
-                or not 0 <= node.last - when <= .1 or hasattr(exc, 'concurrent_velocity_failure')):
+                or not 0 <= node.last - when or (not position and node.last - when > .1)
+                or hasattr(exc, 'concurrent_velocity_failure')):
             return False
-        position = str(exc) == POSITION_TIMEOUT
         if not position and (node.hold_requested or type(exc) is not StatusTimeout
                 or exc.observed_modes or not _MISSING.fullmatch(str(exc))
                 or f" on {node.channels[side]}:" not in str(exc)
@@ -385,16 +400,16 @@ class LinkRecovery:
                 and self._verified_position_gap(node, side, exc))
 
     def _verified_position_gap(self, node, side, exc):
-        mid = getattr(exc, 'position_timeout_id', None)
-        if not (mid in range(1, 8) and node.feedback_errors == {side: POSITION_TIMEOUT}
+        missing = getattr(exc, 'position_timeout_ids', None)
+        if not (missing and missing <= set(range(1, 8)) and node.feedback_errors == {side: POSITION_TIMEOUT}
                 and node.arm_timing[side]['phase'] == 'position_read'
                 and type(exc) is getattr(node.readers[side], '_call_error', None)):
             return False
-        peers = getattr(exc, 'position_timeout_peers', {})
+        peers = exc.position_timeout_peers
         previous = (self.anchor or self.pending)['arms'][side]['measured'][:6]
         # Motor 7 is a native encoder here, not the converted gripper opening.
         native = getattr(node.readers[side], 'native_gripper_position', None)
-        if native is None or set(peers) != set(range(1, 8)) - {mid}:
+        if native is None or set(peers) != set(range(1, 8)) - missing:
             return False
         references = previous + [native]
         return all(abs(value - references[i-1]) <= .01 for i, value in peers.items())
@@ -456,6 +471,9 @@ class LinkRecovery:
         self.invalidate()
         self.reader_restart = None
         if not node.fault:
+            self.idle_owner = (fingerprint(node) if side in SIDES and idle_planning(node)
+                               and set(node.sessions) == set(node.grippers) == set(SIDES)
+                               and not node.released_sides and not node.planning_cancel_pending else None)
             self.blocked = False
             self.live = None
             self.state = {}
@@ -523,6 +541,32 @@ class LinkRecovery:
         if not self.blocked:
             self.state = dict(phase="waiting_feedback", restored=False)
 
+    def retry_held_feedback(self, node):
+        """Explicit reset after a transport interruption outlasted the idle snapshot."""
+        if (self.idle_owner is None or self.idle_owner != fingerprint(node)
+                or self.reported_fault or node.off_unconfirmed or node.planning_cancel_pending
+                or not retained_feedback_gap(node.fault, node.first_fault_timing, node.side_errors)):
+            return False
+        if self.live and self.eligible(node):
+            return True  # Repeated button presses must not restart confirmation.
+        node.refresh_link_gravity()
+        arms = confirmed_hold(node)
+        if not arms:
+            return False
+        # This is a comparison only. No re-enable, new setpoint or restoration
+        # of a trajectory. Require three subsequent complete stationary ticks.
+        self.invalidate()
+        self.live = self.idle_owner
+        self.anchor = dict(arms=arms, capture=set(), gravity=node.gravity_enabled,
+                           gripper_config=vars(node.gripper_control).copy())
+        self.incomplete_frame = node.frames
+        self.ack_after = time.time()
+        self.pending = self.missing_ack = self.followup_ack = None
+        self.blocked = self.live_read_gap = False
+        self.legacy_gap = True
+        self.state = dict(phase="confirming_hold", restored=False, samples=0)
+        return True
+
     def motor_fault(self,node,side,stamp):
         if not node.fault or self.blocked:
             return
@@ -545,7 +589,7 @@ class LinkRecovery:
                     and node.hold_requested and idle_planning(node)
                     and not self.reported_fault
                     and (awaiting_handoff(node)
-                         or retained_feedback_gap(node.fault, node.first_fault_timing, node.side_errors)))
+                         or retained_feedback_gap(node.fault, node.first_fault_timing, node.side_errors, new_reader=True)))
         accepts = feedback_gap if self.legacy_gap and self.live else link_error
         if self.live_read_gap:
             latest = self.followup_ack or POSITION_TIMEOUT

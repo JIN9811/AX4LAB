@@ -95,6 +95,20 @@ def scene():
     return box, np.array([.051, .051, .050]), source, destination
 
 
+@pytest.mark.parametrize('side', ['left', 'right'])
+def test_overhead_table_fallback_uses_same_box_and_platen_point(side):
+    from utm_specimen_faces import overhead_table_candidates
+    from utm_placement import utm_placement_point
+
+    box, dims, source, destination = scene()
+    choices, results = overhead_table_candidates(box, dims, source, destination, .05, side)
+    assert choices and len(choices) == len(results)
+    for candidate in results.values():
+        np.testing.assert_allclose(candidate['target'] @ candidate['relative'], box, atol=1e-9)
+        np.testing.assert_allclose(candidate['object_final'][:2, 3], utm_placement_point(destination, side)[:2])
+    assert not overhead_table_candidates(box, dims, source, destination, .02, side)[0]
+
+
 def clipped_contact(triangles, target, box, dimensions):
     """Integrate actual planar jaw mesh within the specimen's face bounds."""
     local = np.linalg.inv(box) @ target
@@ -261,3 +275,26 @@ def test_alignment_preference_keeps_reachable_graspnet_orientation(side, surface
     assert choices
     assert all(np.allclose(targets[c['index']][1], raw_pose) for c in choices)
     assert len({c['index'] for c in choices}) == len(choices)
+
+
+@pytest.mark.parametrize("sign,side", [(1, "right"), (-1, "left")])
+def test_turned_printer_specimen_keeps_shallow_bite_through_guides(sign, side):
+    from printer_clearance import guide_clearances
+    from specimen_face_grasp import printer_entry_contacts, PRINTER_PREFERRED_BITE_M
+
+    bed = Region(.796, -sign * .302, -np.pi/2, .256, surface="printer_"+side, z=.273)
+    box = np.eye(4)
+    angle = np.deg2rad(-sign * 15)
+    c, s = np.cos(angle), np.sin(angle)
+    box[:2, :2] = [[c, -s], [s, c]]
+    box[:3, 3] = [.815, bed.y + sign * .016, .299]
+    dims = np.array([.050, .057, .052])
+    contacts = list(printer_entry_contacts(box, dims, bed, .05))
+    assert contacts
+    for _, t in contacts:
+        assert guide_clearances([t], bed)[0] >= 0.
+        assert t[2, 1] == pytest.approx(0.)
+        assert (t[:3, 3] - box[:3, 3]) @ t[:3, 0] == pytest.approx(PRINTER_PREFERRED_BITE_M)
+    assert not list(printer_entry_contacts(box, dims, bed, .024))
+    box[:2, :2] = np.eye(2)
+    assert not list(printer_entry_contacts(box, dims, bed, .05))

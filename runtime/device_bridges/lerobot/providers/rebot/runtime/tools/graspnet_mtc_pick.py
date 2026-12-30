@@ -42,7 +42,8 @@ def plan_segments(node, phase, **goals):
     queued = (getattr(worker, 'candidate_queue', False) is True
               and spec.get('strategy', 'fallbacks') == 'fallbacks'
               and (phase == 'printer_pick_home' or len(spec.get('branches', ())) <= 1))
-    if phase == 'weigh_transfer' and len(candidates) > 1:
+    # Only scale transfers have the paired scale/UTM goals used by the ranker.
+    if phase == 'weigh_transfer' and spec.get('grasp_profile') != 'held_place' and len(candidates) > 1:
         # New workers can rank and solve a single graph on the same snapshot.
         # Keep global stable ranking before chunking larger candidate sets.
         fused = (queued or len(candidates) <= 60) and getattr(worker, 'plan_after_rank', False) is True
@@ -211,7 +212,12 @@ def _plan_segments_once(node, phase, *, preview_object=None, trajectory_to_check
             return result
         if phase in ("transfer", "weigh_transfer"):
             count = result["segments"]
-            if type(count) is not int or not 0 <= count <= 14 or ("mtc" not in goals and count != 6):
+            limit = 14
+            if phase == 'weigh_transfer' and (goals.get('mtc') or {}).get('table_regrasp'):
+                # An optional second HOME is an arm segment even when blended into carry.
+                limit = max(sum('target' in s and s['solver'] != 'joint' for s in b['stages'])
+                            for b in goals['mtc']['branches'])
+            if type(count) is not int or not 0 <= count <= limit or ("mtc" not in goals and count != 6):
                 raise RuntimeError("Invalid MTC transfer trajectory count")
         elif phase == "printer_pick_home":
             count = result["segments"] if "mtc" in goals else 5

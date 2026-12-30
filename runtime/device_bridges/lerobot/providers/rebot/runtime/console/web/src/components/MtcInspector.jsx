@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {ArrowDown,ArrowLeft,ArrowUp,Copy,Plus,Pencil,RotateCcw,Trash2} from 'lucide-react';
 import {uid} from '../model';
-import {createHeldHomeSpec,createWeighTransferSpec,WEIGH_WAYPOINTS,waypointFields,WEIGH_TRANSFER_PROFILE,isMtcDraft,mtcTargets,mtcActions,MTC_OPERATIONS,MTC_MAX_BRANCHES,mtcStageLimit,MTC_SOLVERS,MTC_STRATEGIES,supportsMtcExecution,targetSolvers} from '../mtcSpec';
+import {createHeldHomeSpec,createHeldPlaceSpec,HELD_PLACE_PROFILE,createWeighTransferSpec,WEIGH_WAYPOINTS,waypointFields,WEIGH_TRANSFER_PROFILE,isMtcDraft,mtcTargets,mtcActions,MTC_OPERATIONS,MTC_MAX_BRANCHES,mtcStageLimit,MTC_SOLVERS,MTC_STRATEGIES,supportsMtcExecution,targetSolvers} from '../mtcSpec';
 import {useLocale} from '../i18n';
 import Field from './Field';
 import {AddIncoming} from './MtcTaskInspector';
@@ -62,8 +62,8 @@ export default function MtcInspector({editor,node,busy,stageReport,onEdit}) {
  if(!isMtcDraft(spec))return stageReport?<NativeStageDetails stage={stageReport}/>:null;
 
  const {branches,grasp_profile:profile}=spec;
- const targets=mtcTargets(profile),actions=mtcActions(profile),operations=profile===WEIGH_TRANSFER_PROFILE?MTC_OPERATIONS:{};
- const firstTarget=Object.keys(targets)[0],firstAction=Object.keys(actions)[0],maxStages=mtcStageLimit(profile);
+ const targets=mtcTargets(profile,spec.table_regrasp),actions=mtcActions(profile,spec.table_regrasp),operations=profile===WEIGH_TRANSFER_PROFILE?MTC_OPERATIONS:{};
+ const firstTarget=Object.keys(targets)[0],firstAction=Object.keys(actions)[0],maxStages=mtcStageLimit(profile,spec.table_regrasp);
  const branchIndex=branches.findIndex(branch=>branch.id===selectedId||branch.stages.some(stage=>stage.id===selectedId));
  const branch=branches[branchIndex];
  const index=branch?.stages.findIndex(stage=>stage.id===selectedId)??-1;
@@ -113,7 +113,7 @@ export default function MtcInspector({editor,node,busy,stageReport,onEdit}) {
   next.branches.splice(branchIndex+1,0,{id:uid('branch'),name:step.name,stages:[step]});
  },step.id);
  const reset=()=>{
-  if(onEdit({type:'setMtc',id:node.id,spec:profile===WEIGH_TRANSFER_PROFILE?createWeighTransferSpec(t):profile==='held_home'?createHeldHomeSpec(t):null}))select(null);
+  if(onEdit({type:'setMtc',id:node.id,spec:profile===HELD_PLACE_PROFILE?createHeldPlaceSpec(spec.placement_radius_mm):profile===WEIGH_TRANSFER_PROFILE?createWeighTransferSpec(t):profile==='held_home'?createHeldHomeSpec(t):null}))select(null);
  };
  const optionEntries=entries=>Object.entries(entries).map(([value,label])=><option key={value} value={value}>{t(label)}</option>);
  const stageLimit=branch?.stages.length>=maxStages;

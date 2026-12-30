@@ -36,6 +36,7 @@ from time import monotonic
 import httpx
 
 from backends.chat_cards import is_chat_request
+from backends.docker_vllm import DockerVLLM
 from backends.llm_backend import routed_completion, BaseLLMBackend, LLMImageInput, LLMResponse, NativeToolRequest, openai_user_content
 from backends.nemoclaw_vllm_runtime import NemoClawVLLMRuntime
 from backends.endpoint_routes import is_loopback_url, resolve_endpoint, endpoint_token, endpoint_ref
@@ -132,6 +133,7 @@ class VLLMBackend(BaseLLMBackend):
         api_key: str | None = None,
         model_base_urls: dict[str, str] | None = None,
         nemoclaw_runtime: NemoClawVLLMRuntime | None = None,
+        docker_targets: dict[str, DockerVLLM] | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._timeout_s = timeout_s
@@ -143,6 +145,7 @@ class VLLMBackend(BaseLLMBackend):
             if str(model).strip() and str(url).strip()
         }
         self._nemoclaw_runtime = nemoclaw_runtime
+        self.docker_targets = docker_targets or {}
         self._serving: dict[str, tuple[dict, float]] = {}
         self._probe_epoch = 0
 
@@ -287,9 +290,21 @@ class VLLMBackend(BaseLLMBackend):
             return {"type": "json_object"}
         return None
 
+    @staticmethod
+    def _uses_docker(endpoint) -> bool:
+        return bool(endpoint and str(endpoint.get("management_id", "")).startswith("docker:"))
+
+    def _docker_target(self, endpoint) -> DockerVLLM:
+        target = self.docker_targets.get(endpoint["management_id"])
+        if target is None:
+            raise ValueError("This Docker target is no longer configured on the server.")
+        return target
+
     async def _base_url_for_model(self, model: str) -> str:
         endpoint = resolve_endpoint(self, model)
         if endpoint is not None:
+            if self._uses_docker(endpoint):
+                return endpoint["base_url"].rstrip("/")
             if endpoint.get('management_id') and self._nemoclaw_runtime is not None:
                 url = await self._nemoclaw_runtime.base_url_for_model(endpoint['management_id'])
                 if not url:
@@ -336,6 +351,8 @@ class VLLMBackend(BaseLLMBackend):
         """Ensure an on-demand NemoClaw-hosted model is serving before inference timeout starts."""
         endpoint = resolve_endpoint(self, model)
         if endpoint is not None:
+            if self._uses_docker(endpoint):
+                return  # Only explicit Load starts a standalone server.
             target = endpoint.get('management_id')
             if target:
                 if self._nemoclaw_runtime is None or target not in self._nemoclaw_runtime._models:
@@ -349,9 +366,12 @@ class VLLMBackend(BaseLLMBackend):
             await self._nemoclaw_runtime.ensure_model(model)
 
     async def load_model(self, model: str) -> dict[str, Any]:
-        """Manually load a NemoClaw-hosted vLLM model."""
+        """Load the selected server and verify the exact served model."""
         endpoint = resolve_endpoint(self, model)
-        if endpoint is not None:
+        if self._uses_docker(endpoint):
+            await self._docker_target(endpoint).set_running(endpoint, True)
+            result = {"enabled": True, "model": endpoint["management_id"], "loaded": True}
+        elif endpoint is not None:
             if not endpoint.get('management_id') or self._nemoclaw_runtime is None:
                 raise ValueError('This endpoint has no startup/shutdown management target.')
             result = await self._nemoclaw_runtime.load_model(endpoint['management_id'])
@@ -374,7 +394,8 @@ class VLLMBackend(BaseLLMBackend):
         token = endpoint_token(self, endpoint) if endpoint is not None else self._api_key
         headers = {'Authorization': f'Bearer {token}'} if token else {}
         loop = asyncio.get_running_loop()
-        startup_budget = getattr(self._nemoclaw_runtime, 'startup_timeout_s', self._timeout_s)
+        docker = self._docker_target(endpoint) if self._uses_docker(endpoint) else None
+        startup_budget = getattr(self._nemoclaw_runtime, 'startup_timeout_s', 1200 if docker else self._timeout_s)
         deadline = loop.time() + max(0.01, startup_budget)
         async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as client:
             while loop.time() < deadline:
@@ -390,35 +411,74 @@ class VLLMBackend(BaseLLMBackend):
                         return
                 except (httpx.HTTPError, ValueError, TimeoutError):
                     pass
+                if docker:
+                    info = await docker.inspect_info(endpoint)
+                    state = info["State"]["Status"]
+                    if state != "running":
+                        detail = await docker.startup_detail(info)
+                        raise RuntimeError(detail or f"The vLLM container stopped during startup (state {state}).")
                 await asyncio.sleep(min(1.0, max(0.0, deadline - loop.time())))
         raise RuntimeError('Model is not ready; its serving endpoint did not report the configured model.')
 
     async def unload_model(self, model: str) -> dict[str, Any]:
-        """Manually unload a NemoClaw-hosted vLLM model."""
+        """Stop only the server assigned to the requested registration."""
         endpoint = resolve_endpoint(self, model)
         if endpoint is not None:
-            if not endpoint.get('management_id') or self._nemoclaw_runtime is None:
+            if self._uses_docker(endpoint):
+                await self._docker_target(endpoint).set_running(endpoint, False)
+                result = {"enabled": True, "model": endpoint["management_id"], "unloaded": True}
+            elif not endpoint.get('management_id') or self._nemoclaw_runtime is None:
                 raise ValueError('This endpoint has no startup/shutdown management target.')
-            result = await self._nemoclaw_runtime.unload_model(endpoint['management_id'])
+            else:
+                result = await self._nemoclaw_runtime.unload_model(endpoint['management_id'])
             self._probe_epoch += 1
-            self._serving.pop(endpoint["id"], None)
+            for key, row in self._endpoint_routes.items():
+                if row.get("management_id") == endpoint["management_id"]:
+                    self._serving.pop(key, None)
             return result
         if self._nemoclaw_runtime is None:
             return {"enabled": False, "model": model, "unloaded": False}
         return await self._nemoclaw_runtime.unload_model(model)
 
+    async def _docker_status(self, key, row):
+        ref = endpoint_ref(key)
+        status = dict(model=ref, endpoint_id=key, management_id=row["management_id"],
+                      served_model=row["model"], loaded=False, state="unknown")
+        try:
+            target = self._docker_target(row)
+            info = await target.inspect_info(row)
+            state = info["State"]["Status"]
+            if state in {"exited", "created"}:
+                return {**status, "state": "unloaded"}
+            if state != "running":
+                return {**status, "error": f"Container state: {state}"}
+            # A running process may still be loading weights. Never start it on a poll.
+            try:
+                async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as client:
+                    if await self._probe_serving(client, ref, row, lambda: True):
+                        return {**status, "state": "loaded", "loaded": True}
+            except (httpx.HTTPError, TimeoutError):
+                pass
+            return {**status, "state": "loading", "progress": await target.startup_detail(info)}
+        except (RuntimeError, ValueError, OSError) as exc:
+            return {**status, "error": str(exc)}
+
     async def managed_model_statuses(self) -> dict[str, Any]:
-        """Return all managed NemoClaw vLLM model statuses."""
-        if self._nemoclaw_runtime is None:
-            return {"enabled": False, "models": []}
-        result = await self._nemoclaw_runtime.model_statuses()
+        """Report each managed server under its registered endpoint ID."""
         endpoints = getattr(self, '_endpoint_routes', None)
+        result = (await self._nemoclaw_runtime.model_statuses() if self._nemoclaw_runtime
+                  else {"enabled": False, "models": []})
         if endpoints is not None:
             by_target = {row['model']: row for row in result.get('models', [])}
             result = {**result, 'models': [
                 {**by_target[row['management_id']], 'model': endpoint_ref(key),
                  'endpoint_id': key, 'served_model': row['model'], 'management_id': row['management_id']}
                 for key, row in endpoints.items() if row.get('management_id') in by_target]}
+            standalone = await asyncio.gather(*(self._docker_status(key, row) for key, row in endpoints.items()
+                                                if self._uses_docker(row)))
+            if standalone:
+                result["enabled"] = True
+                result["models"].extend(standalone)
         return result
 
     @routed_completion

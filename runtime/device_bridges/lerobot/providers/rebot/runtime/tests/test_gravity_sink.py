@@ -240,3 +240,21 @@ def test_gravity_wait_keeps_signed_gripper_hold_without_reissuing_it_as_command(
  assert not n.fault and n.gravity_ready()
  assert all(g.target==opening for g in n.grippers.values())
  assert_no_release(n)
+
+
+@pytest.mark.parametrize('node',[{'preserve_planning_support':True,'gravity_compensation':True}],indirect=True)
+def test_gravity_age_uses_clock_inside_snapshot_lock(node,monkeypatch):
+ from contextlib import contextmanager
+ now = [12.]
+ @contextmanager
+ def published_while_waiting():
+  now[0] += .005
+  yield
+ node.gravity_lock = published_while_waiting()
+ node.gravity_rearm.clear()
+ sides=('left','right')
+ node.gravity.starts={s:(0.,[0.]*6) for s in sides}
+ node.gravity.samples={s:([0.]*6,12.004 if s=='left' else 11.89) for s in sides}
+ with monkeypatch.context() as patch:
+  patch.setattr(time,'monotonic',lambda:now[0])
+  assert node.gravity_ready_by_side()=={'left':True,'right':False}

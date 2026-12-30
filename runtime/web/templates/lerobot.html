@@ -31,7 +31,8 @@ Modification guide:
     {% if trace_run %}<link rel="stylesheet" href="/static/disconnected_run_trace.css">{% endif %}
     <link rel="preload" as="image" href="/static/ax4lab-logo-transparent.png">
     <link rel="stylesheet" href="/static/workspace_boot.css?v=1">
-    <link rel="stylesheet" href="/static/manipulation_bridge.css?v=11">
+    <link rel="stylesheet" href="/static/manipulation_bridge.css?v=15">
+    <link rel="stylesheet" href="/static/lerobot_b601.css?v=2">
   </head>
   <body>
     {% set workspace_title = "Manipulation Workspace" %}
@@ -128,6 +129,7 @@ Modification guide:
             <label class="task-picker">Latest saved revision <select data-task-list aria-describedby="task-selection" disabled></select></label>
             <label>Target <select data-task-target><option value="physical">Local console · Checking</option><option value="isaac">Isaac Sim</option></select></label>
             <a class="btn primary" data-task-open target="_blank" rel="noopener" hidden>Open latest in editor</a>
+            <button class="btn" type="button" data-task-record disabled>Record task</button>
             <button type="button" class="btn" data-task-copy disabled>Copy binding</button>
           </div>
           <p id="task-selection" aria-live="polite"></p>
@@ -181,28 +183,63 @@ Modification guide:
           <button id="btn-lerobot-save-profile" class="btn primary">Save profile</button>
           <button id="btn-lerobot-validate" class="btn">Validate Profile</button>
           <button id="btn-lerobot-find-ports" class="btn">Scan Existing Ports</button>
+          <button class="btn" type="button" data-endpoints="profile">Inference servers</button>
         </div>
         <p class="hint" id="section-notice" role="status"></p>
         <p class="hint" id="profile-evidence" role="status"></p>
         <div id="lerobot-profile-action-status" class="lerobot-action-status idle">Waiting for profile action.</div>
-        <div id="lerobot-rebot-settings" class="hidden" hidden>
-          <div class="control-grid lerobot-control-grid">
-            <label>Rebot Python<input id="lerobot-rebot-python" type="text" placeholder="/path/to/lerobot/bin/python" /></label>
-          </div>
-          <details><summary>Advanced native configuration</summary>
-          <label>Native robot / leader / camera configuration
-            <textarea id="lerobot-rebot-config" rows="12" spellcheck="false" style="width:100%;font-family:monospace"></textarea>
-          </label>
-          </details>
-          <div class="lerobot-action-status idle">Use Save profile to apply settings. Validate checks the configuration.</div>
+        <div class="button-row compact rebot-hidden" data-profile-ui="rebot">
+          <a class="btn" href="#device-port-setup">Arm &amp; camera setup</a>
+          <a class="btn" href="#isaac-mirror-card">Isaac Sim link</a>
+          <a class="btn" href="#manipulation-operations-tab">Services &amp; CAN</a>
         </div>
       </section>
 
       <details id="device-port-setup" class="panel lerobot-device-panel lerobot-panel-details">
         <summary class="panel-title-row lerobot-panel-summary">
           <h2>2. Device Port Setup</h2>
-          <span class="hint">follower, leader, and multiple cameras are remembered per profile</span>
+          <span class="hint">Arm and camera settings are saved per profile</span>
         </summary>
+        <div id="lerobot-rebot-settings" class="hidden" hidden>
+          <section id="b601-hardware" hidden aria-label="B601 device setup">
+            <div data-b601-routing></div>
+            <datalist id="b601-leader-ports"></datalist>
+            <datalist id="b601-camera-serials"></datalist>
+            <div class="b601-heading">
+              <h3>Arm connections</h3>
+              <div class="button-row compact">
+                <button type="button" class="btn" id="b601-scan-ports">Scan ports</button>
+                <button type="button" class="btn" id="b601-auto-ports">Use automatic ports</button>
+              </div>
+            </div>
+            <div class="hint" role="status" id="b601-port-results"></div>
+            <div class="b601-arms" id="b601-arm-fields"></div>
+            <div class="b601-heading">
+              <h3>RealSense cameras</h3>
+              <span class="hint" id="b601-camera-summary"></span>
+            </div>
+            <div id="b601-camera-fields" class="b601-cameras"></div>
+            <div id="b601-editor-note" class="hint" role="status"></div>
+          </section>
+          <details id="lerobot-native-advanced"><summary>Advanced native configuration</summary>
+          <div class="control-grid lerobot-control-grid">
+            <label>Rebot Python<input id="lerobot-rebot-python" type="text" placeholder="/path/to/lerobot/bin/python" /></label>
+          </div>
+          <label>Native robot / leader / camera configuration
+            <textarea id="lerobot-rebot-config" rows="12" spellcheck="false" style="width:100%;font-family:monospace"></textarea>
+          </label>
+          </details>
+          <div id="b601-save-row" class="button-row" hidden>
+            <button type="button" class="btn primary" id="b601-save">Save profile</button>
+          </div>
+          <div class="button-row compact">
+            <button type="button" class="btn rebot-hidden" data-profile-ui="quest" id="b601-quest-save">Save profile</button>
+            <a class="btn" href="#manipulation-operations-tab">RS CAN setup</a>
+            <a class="btn" href="#profile-execution">Profile &amp; validation</a>
+            <span class="hint" id="b601-save-status" role="status"></span>
+          </div>
+        </div>
+        <div data-profile-ui="omx">
         <p class="subhead">
           For follower/leader MotorBus setup: keep both arms connected and use ID Detect & Save. The bridge saves leader from Dynamixel IDs 1-6 and follower from IDs 11-16. Camera setup is key-based; defaults are top and wrist, and more cameras can be added. RealSense SDK mode records RGB + depth channels; D455F top / D405 wrist is the current default physical mapping.
         </p>
@@ -261,13 +298,38 @@ Modification guide:
           <div id="lerobot-manual-port-action-status" class="lerobot-action-status idle">Waiting for manual save action.</div>
         </details>
         <div id="lerobot-camera-preview" class="lerobot-camera-preview">No camera capture yet.</div>
+        </div>
       </details>
 
       <section id="isaac-mirror-card" class="panel lerobot-card lerobot-isaac-link-card">
         <div class="panel-title-row">
           <h2>3. Isaac Sim Link</h2>
-          <span class="hint">real follower state to virtual OMX</span>
+          <span class="hint" data-profile-ui="omx">real follower state to virtual OMX</span>
+          <span class="hint rebot-hidden" data-profile-ui="rebot">B601 · Dual-arm workcell</span>
         </div>
+        <div id="b601-workcell" class="rebot-hidden" data-profile-ui="rebot">
+          <div class="b601-scene-grid">
+            <div><span>Workcell</span><strong id="b601-scene-status">Checking…</strong></div>
+            <div><span>Isaac Sim</span><strong id="b601-isaac-status">Checking…</strong></div>
+            <div><span>MoveIt</span><strong id="b601-moveit-status">Checking…</strong></div>
+            <div><span>Joint feedback</span><strong id="b601-joint-status">Checking…</strong></div>
+          </div>
+          <div class="button-row">
+            <button class="btn primary" type="button" id="b601-scene-start">Start workcell</button>
+            <button class="btn primary" type="button" data-b601-isaac="start">Start Isaac Sim</button>
+            <button class="btn" type="button" data-b601-isaac="stop">Stop Isaac Sim</button>
+            <button class="btn" type="button" id="b601-scene-refresh">Refresh status</button>
+          </div>
+          <p class="hint" id="b601-scene-message" role="status"></p>
+          <div id="b601-scene-joints"></div>
+          <div class="button-row compact">
+            <a class="btn" href="/static/virtual-lab.html" target="_blank" rel="noopener">Virtual Lab</a>
+            <a class="btn" href="/manipulation/tasks/?target=isaac" target="_blank" rel="noopener">Tasks in Isaac Sim</a>
+            <button class="btn" type="button" data-b601-export>Download scene</button>
+            <a class="btn" href="#isaac-lab-tab">Isaac Lab</a>
+          </div>
+        </div>
+        <div data-profile-ui="omx">
         <p class="subhead">
           Connect the measured follower arm state to the Isaac Sim OMX scene. Use this when teleoperation or recording should also leave synchronized simulation evidence.
         </p>
@@ -344,6 +406,7 @@ Modification guide:
         </details>
         <div id="lerobot-isaac-mirror-action-status" class="lerobot-action-status idle">Waiting for Isaac mirror action.</div>
         <div id="lerobot-isaac-mirror-output" class="lerobot-data-panel">No mirror data yet.</div>
+        </div>
       </section>
 
       <section id="local-paths" class="panel lerobot-path-panel">
@@ -390,6 +453,14 @@ Modification guide:
             <h2>5. Teleoperation</h2>
             <span class="hint">leader/follower control</span>
           </div>
+          <section id="b601-teleop" hidden aria-label="B601 teleoperation">
+            <div data-b601-routing></div>
+            <div class="b601-heading">
+              <h3 id="b601-monitor-title">Teleop status</h3>
+              <span id="b601-loop-status" role="status"></span>
+            </div>
+            <div id="b601-commands"></div>
+          </section>
           <div class="lerobot-form-grid single">
             <label>
               Teleop Duration Seconds (optional)
@@ -420,8 +491,12 @@ Modification guide:
         <article id="recording-card" class="panel lerobot-workflow-card">
           <div class="panel-title-row">
             <h2>6. Recording</h2>
-            <span class="hint">local LeRobotDataset</span>
           </div>
+          <nav class="recording-modes" aria-label="Recording mode">
+            <a href="#recording-card" aria-controls="session-recording" aria-current="page">Recording session</a>
+            <a href="#physical-skills-tab" aria-controls="physical-skills-tab">6.1 MTC RECORDING</a>
+          </nav>
+          <div id="session-recording">
           <div class="lerobot-form-grid">
             <label>
               Task Instruction
@@ -474,9 +549,11 @@ Modification guide:
           <div class="lerobot-inline-options">
             <label class="checkbox-line"><input id="lerobot-resume-input" type="checkbox" /> Resume dataset</label>
             <label class="checkbox-line"><input id="lerobot-push-hub-input" type="checkbox" /> Push to Hub</label>
+            <label class="checkbox-line rebot-hidden" data-profile-ui="rebot"><input type="checkbox" id="b601-voice-cues" /> Recording voice cues</label>
           </div>
           <p class="hint" id="lerobot-record-controls-hint">
-            Live controls map to LeRobot recording keys: Save/Next sends Right Arrow, Retry sends Left Arrow, Finish sends Esc. Force Stop performs emergency cleanup of LeRobot live processes if a session or stale subprocess keeps devices open.
+            Save &amp; next sends Right Arrow. Retry sends Left Arrow. Finish sends Esc.
+            <span data-profile-ui="omx">Force Stop also cleans up stale LeRobot processes.</span>
           </p>
           <div class="button-row compact">
             <button id="btn-record-start" disabled class="btn primary">Start Record</button>
@@ -506,6 +583,11 @@ Modification guide:
             <div class="training-progress-track"><span id="lerobot-isaac-rgbd-render-progress-bar"></span></div>
           </div>
           <div id="lerobot-isaac-rgbd-render-failure-list" class="lerobot-render-failure-list"></div>
+          </div>
+          <section id="physical-skills-tab" aria-label="MTC recording" tabindex="-1" hidden>
+            <h2>6.1 MTC RECORDING</h2>
+            <p class="hint" role="status">Loading recording tools…</p>
+          </section>
         </article>
 
         <section id="isaac-augmentation-card" class="panel lerobot-workflow-card lerobot-lab-launcher-card">
@@ -513,8 +595,18 @@ Modification guide:
             <h2>7. Isaac Lab Synthetic Intelligence</h2>
             <span class="hint">Dedicated Lab workspace</span>
           </div>
-          <div class="lerobot-card-note">
-            Run the standard synthetic branch: domain-randomized Isaac Lab scene generation, Mimic trajectory generation, RGB-D capture when enabled, success filtering, HDF5 export, and IL handoff. Detailed values are editable in the Isaac Lab tab.
+          <div class="button-row compact rebot-hidden" data-profile-ui="rebot">
+            <a class="btn primary" href="#isaac-lab-tab">Open Isaac Lab</a>
+            <a class="btn" href="#isaac-mirror-card">B601 workcell</a>
+            <button class="btn" type="button" data-b601-stage>Use current workcell in Isaac Lab</button>
+            <button class="btn" type="button" data-b601-export>Download scene</button>
+            <span class="hint" role="status" data-b601-export-status></span>
+          </div>
+          <div class="lerobot-card-note" data-profile-ui="omx">
+            Configure scene randomization, Mimic trajectories, RGB-D capture, success filters, HDF5 export and training in the Isaac Lab tab.
+          </div>
+          <div class="lerobot-card-note rebot-hidden" data-profile-ui="rebot">
+            Use the current workcell to select a dual-arm USD stage with the latest layout and bed positions. The standard Domain + Mimic preset below uses the OMX pick-and-place task.
           </div>
           <div class="lerobot-lab-launcher">
             <div id="isaac-lab-launcher-summary" class="lerobot-report-card">
@@ -639,6 +731,10 @@ Modification guide:
             <h2>9. Training</h2>
             <span class="hint">policy checkpoint · GPU job</span>
           </div>
+          <div id="physical-training-source" hidden>
+            <span></span>
+            <button type="button" class="btn mini" id="clear-physical-training">Use profile dataset</button>
+          </div>
           <div class="lerobot-card-note">
             Core settings match the practical LeRobot train command. Pi0.5 uses <code>lerobot/pi05_base</code>; X-VLA uses <code>lerobot/xvla-base</code>; SmolVLA uses <code>lerobot/smolvla_base</code>. Sim2Real fidelity weights are applied during loss computation; build or refresh domain-randomized Isaac sidecars in <a href="#augmentation-settings">Augmentation settings</a>.
           </div>
@@ -663,7 +759,7 @@ Modification guide:
             </label>
             <label>
               Policy Repo ID
-              <input id="lerobot-train-policy-repo-input" type="text" placeholder="jin/robotis_omx_ai_pi05_policy" />
+              <input id="lerobot-train-policy-repo-input" type="text" placeholder="owner/policy" />
             </label>
             <label>
               Batch Size
@@ -928,6 +1024,12 @@ Modification guide:
             <h2>10. Inference / Rollout</h2>
             <span class="hint">policy-controlled robot run</span>
           </div>
+          <div class="button-row compact rebot-hidden" data-profile-ui="rebot">
+            <a class="btn primary" href="/manipulation/tasks/" target="_blank" rel="noopener">B601 policy &amp; replay tasks</a>
+            <button type="button" class="btn" id="b601-vla-check">Check VLA worker</button>
+            <a class="btn" href="#service-tasks">Task services</a>
+            <span class="hint" id="b601-vla-status" role="status">Use a VLA action for live policies. Test mode uses the virtual bridge.</span>
+          </div>
           <div class="lerobot-form-grid single">
             <label>
               Policy Preset / Existing HF Policy
@@ -946,6 +1048,14 @@ Modification guide:
                 <option value="vqbet">vqbet</option>
               </select>
             </label>
+            <div class="remote-target" id="lerobot-rollout-target" hidden>
+              <label for="lerobot-rollout-target-select">Inference target</label>
+              <div class="input-action-row">
+                <select id="lerobot-rollout-target-select"><option value="">Local</option></select>
+                <button class="btn mini" type="button" data-endpoints="rollout">Endpoints</button>
+              </div>
+              <span class="hint" role="status" hidden></span>
+            </div>
             <label>
               Rollout Policy Checkpoint / Output File
               <span class="input-action-row">
@@ -1047,6 +1157,7 @@ Modification guide:
               {% if request.url.hostname in ('localhost', '127.0.0.1', '::1') %}
               <a class="btn" href="{{ b601_console_url }}/#grasp-stls" target="_blank" rel="noopener">Manage STL</a>
               <a class="btn primary" href="{{ b601_console_url }}/" target="_blank" rel="noopener">Open Tasks / MTC</a>
+              <a class="btn" href="#service-tasks">Task services</a>
               {% else %}
               <span class="hint">Open the task console and STL manager in AX4LAB on the B601 PC.</span>
               {% endif %}
@@ -1137,6 +1248,14 @@ Modification guide:
                 <option value="vqbet">vqbet</option>
               </select>
             </label>
+            <div class="remote-target" id="lerobot-manipulation-target" hidden>
+              <label for="lerobot-manipulation-target-select">Inference target</label>
+              <div class="input-action-row">
+                <select id="lerobot-manipulation-target-select"><option value="">Local</option></select>
+                <button class="btn mini" type="button" data-endpoints="manipulation">Endpoints</button>
+              </div>
+              <span class="hint" role="status" hidden></span>
+            </div>
             <label>
               Rollout Policy Checkpoint / Output File
               <span class="input-action-row">
@@ -1259,6 +1378,10 @@ Modification guide:
             </label>
           </div>
           <label class="checkbox-line">
+            <input id="dataset-physical-skills" type="checkbox" />
+            Include exported Physical Skills
+          </label>
+          <label class="checkbox-line">
             <input id="dataset-manage-overwrite" type="checkbox" />
             Overwrite output dataset by moving the existing folder to backup first
           </label>
@@ -1345,6 +1468,13 @@ Modification guide:
             <h2>Isaac Lab Synthetic Intelligence</h2>
             <span class="hint">Lab setup, HDF5 export, Mimic, RL teacher, and reports</span>
           </div>
+          <div class="button-row compact rebot-hidden" data-profile-ui="rebot">
+            <a class="btn" href="#isaac-mirror-card">B601 workcell</a>
+            <button class="btn primary" type="button" data-b601-stage>Use current workcell in Isaac Lab</button>
+            <button class="btn" type="button" data-b601-export>Download scene</button>
+            <span class="hint" role="status" data-b601-export-status></span>
+          </div>
+          <p class="hint rebot-hidden" data-profile-ui="rebot">B601 uses the workcell stage. The standard Mimic task and mirror RGB-D renderer use the OMX environment.</p>
           <div class="lerobot-card-note">
             This tab uses the existing Isaac Lab API endpoints and sidecar manifests. Training pipeline and Isaac Sim mirror behavior are not changed by opening or switching this tab.
           </div>
@@ -1607,7 +1737,28 @@ Modification guide:
         </article>
       </section>
     </main>
-    <script src="/static/lerobot.js?v=20261028-rebot-native-1&amp;b601-console=1&amp;ui=20261216-1" defer></script>
-      <script src="/static/manipulation_bridge.js?v=8" defer></script>
+    <dialog class="api-key-dialog" id="smolvla-endpoints" aria-labelledby="remote-title">
+      <form id="remote-form" class="api-key-form">
+        <div class="api-key-dialog-head">
+          <h3 id="remote-title">Inference servers</h3>
+          <button type="button" class="btn mini" id="remote-close">Close</button>
+        </div>
+        <div id="remote-list"></div>
+        <output id="remote-feedback" role="status"></output>
+        <details id="remote-new">
+          <summary>Add endpoint</summary>
+          <div class="lerobot-form-grid">
+            <label>Name<input name="name" maxlength="80" placeholder="Jetson Thor" required></label>
+            <label>Zenoh endpoint<input name="endpoint" placeholder="tcp/127.0.0.1:17447" required></label>
+            <button class="btn primary remote-wide" type="submit">Add endpoint</button>
+          </div>
+        </details>
+      </form>
+    </dialog>
+    <script src="/static/lerobot_b601.js?v=2" defer></script>
+    <script src="/static/lerobot_workcell.js?v=1" defer></script>
+    <script src="/static/lerobot_skills.js?v=5" defer></script>
+    <script src="/static/lerobot.js?v=20261028-rebot-native-1&amp;b601-console=1&amp;ui=20261229-6" defer></script>
+      <script src="/static/manipulation_bridge.js?v=10" defer></script>
   </body>
 </html>

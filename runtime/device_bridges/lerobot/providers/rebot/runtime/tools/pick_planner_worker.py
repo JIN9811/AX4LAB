@@ -9,10 +9,18 @@ import threading
 import time
 
 from curobo_resident import ResidentCuRobo
+from feedback_cpus import cpu_partition
 
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTAINER = "rebot-task-console"
+
+
+def planner_cpu_list(cpu_root=Path('/sys/devices/system/cpu')):
+    """Leave one fast core per large CPU cluster free of planner bursts."""
+    planner, _ = cpu_partition(cpu_root)
+    return ','.join(map(str, sorted(planner)))
+
 REPLY = b"REBOT_PICK_PLAN "
 STAGE = b"REBOT_PICK_STAGE "
 START = """
@@ -33,7 +41,18 @@ if [ -x "$overlay/graspnet_pick_plan" ] && (cd /workspace && sha256sum --quiet -
   export AMENT_PREFIX_PATH="$overlay/rebot_pinocchio_kinematics:$AMENT_PREFIX_PATH"
   export LD_LIBRARY_PATH="$overlay/rebot_pinocchio_kinematics/lib:$LD_LIBRARY_PATH"
   planner="$overlay/graspnet_pick_plan"
+elif [ -f "$overlay/contacts.sha256" ] && (cd /workspace && sha256sum --quiet -c "$overlay/contacts.sha256" >/dev/null 2>&1); then
+  # The shared contact worker pool is an independent MoveIt plugin. A
+  # console rebuild need not invalidate a matching plugin or load an old planner.
+  export AMENT_PREFIX_PATH="$overlay/rebot_pinocchio_kinematics:$AMENT_PREFIX_PATH"
+  export LD_LIBRARY_PATH="$overlay/rebot_pinocchio_kinematics/lib:$LD_LIBRARY_PATH"
 fi
+if [ -n "$REBOT_PLANNER_CPUS" ] && command -v taskset >/dev/null; then
+  taskset -pc "$REBOT_PLANNER_CPUS" "$$" >&2 || echo 'Using container CPU set' >&2
+fi
+# The parallel MoveIt lanes share the host's memory with camera and GPU
+# processes. Bound glibc's per-thread arenas without limiting the lanes.
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-4}"
 exec "$planner" \
   --worker --ros-args --params-file "$1/params.yaml"
 """
@@ -95,6 +114,7 @@ class PickPlannerWorker:
     def __init__(self, log):
         self.log = log
         self._gpu = ResidentCuRobo(ROOT)
+        self.compact_cartesian = False
         self.candidate_queue = self.paired_return = self.connected_return = self._proposals = self.connected_route = self.plan_after_rank = self.platen_sweeps = False
         self._ompl_mode = 'lazy' if os.environ.get('REBOT_OMPL_MODE') == 'lazy' else 'resident'
         self.lock = threading.Lock()
@@ -120,6 +140,7 @@ class PickPlannerWorker:
         value['paired_return'] = self.paired_return
         value['connected_return'] = self.connected_return
         value['connected_route'] = self.connected_route
+        value['compact_cartesian'] = self.compact_cartesian
         return value
 
     def _record_status(self):
@@ -194,6 +215,7 @@ class PickPlannerWorker:
             with self.log.open("ab") as log:
                 self._process = subprocess.Popen(
                     ["docker", "exec", "-i", "-e", "RCUTILS_LOGGING_USE_STDOUT=0",
+                     "-e", "REBOT_PLANNER_CPUS=" + planner_cpu_list(),
                      "-e", "REBOT_MTC_CANDIDATE_WORKERS=" + os.environ.get("REBOT_MTC_CANDIDATE_WORKERS", "3"),
                      "-e", "REBOT_OMPL_MODE=" + self._ompl_mode, CONTAINER, "bash", "-ec", START, "pick", self._mounted()],
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, bufsize=0,
@@ -204,6 +226,7 @@ class PickPlannerWorker:
             with self._status_lock:
                 self._status['candidate_workers'] = reply.get('candidate_workers', 1)
             self._proposals = reply.get("curobo_proposals") is True
+            self.compact_cartesian = reply.get("compact_cartesian") is True
             self.plan_after_rank = reply.get("plan_after_rank") is True
             self.candidate_queue = reply.get("candidate_queue") is True
             self.paired_return = reply.get("paired_return") is True
@@ -224,6 +247,7 @@ class PickPlannerWorker:
         return "/data/" + Path(self._folder.name).name
 
     def _stop(self):
+        self.compact_cartesian = False
         with self._status_lock:
             self._status['candidate_workers'] = 0
         self.candidate_queue = self.paired_return = self.connected_return = self._proposals = self.connected_route = self.plan_after_rank = self.platen_sweeps = False
@@ -304,15 +328,34 @@ class PickPlannerWorker:
         with self.lock:
             self._request({"directory": directory}, canceled)
 
-    def scene(self, canceled=lambda: False):
+    def cartesian(self, request, canceled):
+        """Send the complete future state and receive the path without the echoed meshes."""
+        from moveit_msgs.srv import GetCartesianPath
+        from rclpy.serialization import deserialize_message, serialize_message
+        with TemporaryDirectory(prefix="graspnet-mtc-", dir=ROOT / ".runtime/task-console") as name:
+            folder = Path(name)
+            (folder / "cartesian.cdr").write_bytes(serialize_message(request))
+            with self.lock:
+                self._request({"directory": "/data/" + folder.name, "compact_cartesian": True}, canceled)
+            return deserialize_message((folder / "cartesian-result.cdr").read_bytes(), GetCartesianPath.Response)
+
+    def scene(self, canceled=lambda: False, *, idle_only=False):
         from planning_scene_reader import SceneReader
-        with self.lock:
+        # A lost Python service reply may use the independent rclcpp reader.
+        # Never queue this fallback behind motion planning or start a worker.
+        if not self.lock.acquire(blocking=not idle_only):
+            return None
+        try:
+            if idle_only and (self._process is None or self._process.poll() is not None or self.closing.is_set()):
+                return None
             if not hasattr(self, '_scene_reader'):
                 self._scene_reader = SceneReader()
             def request(folder, known):
                 (folder/'snapshot-request.json').write_text(json.dumps(known))
                 self._request({'directory':'/data/'+folder.name, 'scene_snapshot':True}, canceled)
             return self._scene_reader.read(ROOT/'.runtime/task-console', request)
+        finally:
+            self.lock.release()
 
     def _request(self, request, canceled, timeout=None):
         for _ in range(2):

@@ -66,6 +66,38 @@ def _front_fit(groups):
     return slope, intercept, [p[m] for p, m in zip(groups, masks)]
 
 
+def _inner_returns(local, valid, rotation, front, bed_z):
+    """Locate the two short inside walls just behind the mouth, before the posts.
+
+    The walls are vertical. The two visible patches need not cover the same
+    heights. Fit each independently so a dense near wall cannot drag the center.
+    """
+    points = local[valid & (local[..., 2] > bed_z+.045) & (local[..., 2] < .375)
+                   & (abs(local[..., 0]) > .085) & (abs(local[..., 0]) < .26)
+                   & (abs(local[..., 1] - FRONT_Y) < .10)]
+    xy = points[:, :2] @ rotation.T
+    depth = xy[:, 1] - front
+    inner = (depth > .005) & (depth < .026)
+    edges, counts, scatter = [], [], []
+    for side in (-1, 1):
+        x = xy[:, 0] - side*HALF_OPENING
+        hist, bins = np.histogram(x[inner], np.linspace(-.06, .06, 121))
+        i = np.convolve(hist, np.ones(6), mode='valid').argmax()
+        patch = inner & (abs(x - (bins[i]+bins[i+6])/2) < .003)
+        if (patch.sum() < 80 or np.ptp(points[patch, 2]) < .06
+                or np.ptp(np.quantile(depth[patch], [.1, .9])) < .006):
+            return None
+        edge = float(np.median(x[patch]))
+        edges.append(edge + side*HALF_OPENING)
+        counts.append(int(patch.sum()))
+        scatter.append(float(np.median(abs(x[patch]-edge))))
+    width = edges[1]-edges[0]
+    if abs(width-2*HALF_OPENING) > .008:
+        return None
+    return sum(edges)/2, dict(method='printer_bilateral_returns_v1',
+        opening_width_m=width, return_points=counts, edge_spread_m=max(scatter))
+
+
 def register_entrance(xyz, valid, world_camera, world_body, bed_z):
     """Return a full or partially observed world correction plus evidence.
 
@@ -110,26 +142,31 @@ def register_entrance(xyz, valid, world_camera, world_body, bed_z):
         bands = [p[(p[:, 2] >= z) & (p[:, 2] < z+.020)] for p in patches]
         if min(map(len, bands)) >= 12:
             edges.append([np.quantile(bands[0][:, 0], .97), np.quantile(bands[1][:, 0], .03)])
-    if len(edges) < 3:
+    front = intercept*c
+    returns = _inner_returns(local, valid, rotation, front, bed_z)
+    if returns is not None:
+        center, evidence = returns
+        # The rounded transition to the short returns biases the least-squares
+        # depth. Use equal-weight face medians after heading is known.
+        front = float(np.mean([np.median(p[:, 1]) for p in patches]))
+        result.update(evidence, shared_height_bins=len(edges))
+        lateral = True
+    elif len(edges) < 3:
         return _single_front(groups, world_body, result, 'Insufficient entrance front height')
-    edges = np.asarray(edges)
-    centers = edges.mean(axis=1)
-    widths = edges[:, 1] - edges[:, 0]
-    center, width = float(np.median(centers)), float(np.median(widths))
-    spread = float(np.max(np.median(abs(edges-np.median(edges, axis=0)), axis=0)))
-    result.update(opening_width_m=width, edge_spread_m=spread, shared_height_bins=len(edges))
-    if abs(width-2*HALF_OPENING) > .035:
-        return fallback('Entrance edges do not match the fixed opening')
-    # The two front faces constrain depth and yaw independently of the
-    # lateral inner edges. A partly obscured lip can jump between two X
-    # modes. Only use the common front line if one edge remains stable and
-    # every shared slice still spans the registered opening.
-    lateral = spread <= .005
-    if not lateral:
-        stable = np.median(abs(edges-np.median(edges, axis=0)), axis=0) <= .005
-        if not stable.any() or np.any(abs(widths-2*HALF_OPENING) > .035):
+    else:
+        edges = np.asarray(edges)
+        widths = edges[:, 1] - edges[:, 0]
+        center, width = float(np.median(edges.mean(axis=1))), float(np.median(widths))
+        scatter = np.median(abs(edges-np.median(edges, axis=0)), axis=0)
+        spread = float(max(scatter))
+        result.update(opening_width_m=width, edge_spread_m=spread, shared_height_bins=len(edges))
+        # A partly obscured lip can jump between two X modes. Preserve the
+        # depth/yaw fit only if an edge stays stable and every span fits.
+        lateral = spread <= .005
+        if (abs(width-2*HALF_OPENING) > .035 or
+                (not lateral and (min(scatter) > .005 or np.any(abs(widths-2*HALF_OPENING) > .035)))):
             return fallback('Entrance edges do not match the fixed opening')
-    translation = np.array([-center, FRONT_Y-intercept*c])
+    translation = np.array([-center, FRONT_Y-front])
     if np.linalg.norm(translation) > .06 or abs(yaw) > np.deg2rad(10):
         return fallback('Entrance fit exceeds the coarse observation envelope')
     if not lateral:

@@ -1,6 +1,7 @@
 """One-view pick on the existing MoveIt executor and motor owner; no CAN writer."""
 from rebot_vr_mock.gripper_assets import payload_attachments,replace_payload,contact_names
-import copy,json,math,time
+import copy,json,math,threading,time
+from retained_target import TargetReceiver, fresh_target
 from grasp_display_capture import save_display
 import numpy as np
 from rebot_vr_mock.gripper_width import open_position
@@ -10,7 +11,6 @@ from rclpy.action import ActionClient
 from rclpy.serialization import serialize_message, deserialize_message
 from std_srvs.srv import SetBool
 from std_msgs.msg import String
-from sensor_msgs.msg import JointState
 from control_msgs.action import FollowJointTrajectory
 from trajectory_msgs.msg import JointTrajectoryPoint
 from builtin_interfaces.msg import Duration
@@ -400,19 +400,24 @@ class PickMixin:
         self.pick_ik=self.create_client(GetPositionIK,'/compute_ik',callback_group=group)
         self.pick_apply=self.create_client(ApplyPlanningScene,'/apply_planning_scene',callback_group=group)
         self.pick_scene=self.create_client(GetPlanningScene,'/get_planning_scene',callback_group=group)
+        self._scene_fallback_lock = threading.Lock()
         self.pick_execute=ActionClient(self,ExecuteTrajectory,'/execute_trajectory',callback_group=group)
         self.pick_fingers={side:self.create_client(SetBool,'/hardware/planning_gripper/'+side,callback_group=group) for side in ('left','right')}
         self.pick_gripper_models={side:ActionClient(self,FollowJointTrajectory,'/'+side+'_gripper_controller/follow_joint_trajectory',callback_group=group) for side in ('left','right')}
         self.pick_finger=self.pick_fingers[arm(self)]
         self.pick_gripper_model=self.pick_gripper_models[arm(self)]
         self.pick_held=None
-        self.create_subscription(JointState,'/hardware/accepted_targets',self.on_pick_held,10,callback_group=group)
+        self.pick_target_changed=threading.Event()
+        self.target_receiver=TargetReceiver(self.context,self.on_pick_held)
         self.pick_contact=0.
         self.create_subscription(String,'/hardware/gripper_contact',self.on_pick_contact,10,callback_group=group)
     def on_pick_held(self,msg):
         age=self.get_clock().now().nanoseconds/1e9-(msg.header.stamp.sec+msg.header.stamp.nanosec/1e9)
         if 0<=age<=.25 and len(msg.name)==len(msg.position) and len(set(msg.name))==len(msg.name):
-            self.pick_held=(time.monotonic()-age,dict(zip(msg.name,msg.position)))
+            sampled=time.monotonic()-age
+            if self.pick_held is None or sampled>self.pick_held[0]:
+                self.pick_held=(sampled,dict(zip(msg.name,msg.position)))
+                self.pick_target_changed.set()
     def on_pick_contact(self,msg):
         try:
             data=json.loads(msg.data)
@@ -422,15 +427,68 @@ class PickMixin:
         except (ValueError,TypeError,KeyError):pass
     def pick_service(self,client,request):
         if not client.wait_for_service(timeout_sec=2.):raise RuntimeError('Pick service unavailable: '+client.srv_name)
-        started=time.monotonic();future=client.call_async(request)
-        try:
-            return self.await_future(future,15)
-        except Exception as exc:
-            self.log('ROS_SERVICE_FAILED',service=client.srv_name,seconds=time.monotonic()-started,reason=str(exc))
-            raise RuntimeError(f'{client.srv_name}: {exc}') from exc
-        finally:
-            if not future.done():
-                client.remove_pending_request(future);future.cancel()
+        started=time.monotonic()
+        # Recover a dropped scene reply within the original 15 s budget.
+        # Commands and scene mutations are strictly single-shot.
+        read_scene = client is getattr(self, 'pick_scene', None) and isinstance(request, GetPlanningScene.Request)
+        # After a dropped reply burst, reach the working reader earlier.
+        # Keep both probes and the full budget if the resident planner is busy.
+        deadlines = (15.,)
+        if read_scene:
+            recovering = started < getattr(self, '_scene_read_recovery_until', 0.)
+            deadlines = (.3, .7, 15.) if recovering else (1., 3., 15.)
+        for deadline in deadlines:
+            if read_scene and deadline == 15.:
+                # The shared Python client missed two replies. Use a fresh
+                # snapshot from the resident MoveIt reader, never saved state.
+                planner = getattr(self, 'pick_planner', None)
+                if callable(getattr(planner, 'scene', None)):
+                    try:
+                        # The collision snapshot and the attachment check can
+                        # time out together. Queue only behind another fallback
+                        # read. A planner solving a route still returns None.
+                        gate = getattr(self, '_scene_fallback_lock', None)
+                        acquired = gate is None
+                        while not acquired and time.monotonic() < started + deadline - 1.:
+                            if self.stop_event.is_set():
+                                raise RuntimeError('Canceled')
+                            acquired = gate.acquire(timeout=.05)
+                        fresh = None
+                        if acquired:
+                            try:
+                                if self.stop_event.is_set():
+                                    raise RuntimeError('Canceled')
+                                fresh = planner.scene(self.stop_event.is_set, idle_only=True)
+                            finally:
+                                if gate is not None:
+                                    gate.release()
+                    except RuntimeError as exc:
+                        if self.stop_event.is_set():
+                            raise
+                        self.log('ROS_SCENE_NATIVE_UNAVAILABLE', reason=str(exc))
+                    else:
+                        if fresh is not None:
+                            self._scene_read_recovery_until = time.monotonic() + 60.
+                            self.log('ROS_SCENE_NATIVE_RECOVERED', components=request.components.components,
+                                     seconds=time.monotonic()-started)
+                            return GetPlanningScene.Response(scene=fresh)
+            future=client.call_async(request)
+            try:
+                response=self.await_future(future, max(0., started+deadline-time.monotonic()))
+                if read_scene:
+                    self._scene_read_recovery_until = 0.
+                return response
+            except Exception as exc:
+                elapsed=time.monotonic()-started
+                if str(exc)=='ROS request timed out' and deadline<15 and elapsed<15:
+                    self.log('ROS_SCENE_READ_RETRY',service=client.srv_name,seconds=elapsed,
+                             components=request.components.components)
+                    continue
+                self.log('ROS_SERVICE_FAILED',service=client.srv_name,seconds=elapsed,reason=str(exc))
+                raise RuntimeError(f'{client.srv_name}: {exc}') from exc
+            finally:
+                if not future.done():
+                    client.remove_pending_request(future);future.cancel()
     def pick_check(self):
         if self.stop_event.is_set():raise RuntimeError('Canceled')
         s,q=self.state()
@@ -576,13 +634,18 @@ class PickMixin:
             state=result.solution
         return state
 
-    def pick_cartesian(self,start,target):
-        from grasp_search import pose
+    def pick_cartesian(self,start,target,*,scaling=(.1,.1),max_step=.005,compact=False):
+        from moveit_motion import pose
         req=GetCartesianPath.Request();req.header.frame_id='world';req.start_state=start
         req.group_name=arm(self)+'_arm';req.link_name=arm(self)+'_tcp';req.waypoints=[pose(target)]
-        req.max_step=.005;req.jump_threshold=1.5;req.avoid_collisions=True
-        if hasattr(req,'max_velocity_scaling_factor'):req.max_velocity_scaling_factor=.1;req.max_acceleration_scaling_factor=.1
-        r=self.pick_service(self.pick_cart,req)
+        req.max_step=max_step;req.jump_threshold=1.5;req.avoid_collisions=True
+        if hasattr(req,'max_velocity_scaling_factor'):
+            req.max_velocity_scaling_factor,req.max_acceleration_scaling_factor=scaling
+        planner = getattr(self, 'pick_planner', None)
+        if compact and getattr(planner, 'compact_cartesian', False) is True:
+            r = planner.cartesian(req, self.stop_event.is_set)
+        else:
+            r = self.pick_service(self.pick_cart,req)
         if r.error_code.val!=1 or not .999 <= r.fraction <= 1. or len(r.solution.joint_trajectory.points)<2:
             raise RuntimeError(f'Cartesian approach/lift incomplete or colliding ({r.fraction:.1%}, code {r.error_code.val})')
         # Some MoveIt versions do not time-parametrize the Cartesian service.
@@ -624,8 +687,9 @@ class PickMixin:
         if result.status!=4 or result.result.error_code!=0:raise RuntimeError('Gripper collision geometry sync failed')
     def pick_live_start(self,state):
         _,q=self.pick_check()
-        if self.pick_held is None or not 0<=time.monotonic()-self.pick_held[0]<=.25:raise RuntimeError('No fresh retained motor target for Cartesian start')
-        held=self.pick_held[1]
+        snapshot=fresh_target(self)
+        if snapshot is None:raise RuntimeError('No fresh retained motor target for Cartesian start')
+        held=snapshot[1]
         for i,n in enumerate(state.joint_state.name):
             if n.startswith(arm(self)+'_gripper_joint'):state.joint_state.position[i]=q[n]
             elif n.startswith(('left_joint','right_joint')):state.joint_state.position[i]=held[n]
@@ -730,9 +794,15 @@ class PickMixin:
         if self.region.surface in (None, 'table'):
             return
         from grasp_support_scene import validate_support_scene
-        req = GetPlanningScene.Request()
-        req.components.components = PlanningSceneComponents.WORLD_OBJECT_GEOMETRY
-        scene = self.pick_service(self.pick_scene, req).scene
+        # Use the resident planner's live snapshot. Only unchanged mesh
+        # buffers are reused; poses, attachments and IDs are always current.
+        planner = getattr(self, 'pick_planner', None)
+        if planner is not None and planner.status().get('ready'):
+            scene = self.route_scene()
+        else:
+            req = GetPlanningScene.Request()
+            req.components.components = PlanningSceneComponents.WORLD_OBJECT_GEOMETRY
+            scene = self.pick_service(self.pick_scene, req).scene
         validate_support_scene(scene, self.region)
 
     def assert_scan_empty(self):

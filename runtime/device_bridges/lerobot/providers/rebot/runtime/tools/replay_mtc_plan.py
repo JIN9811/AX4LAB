@@ -46,8 +46,9 @@ class PlanReplay:
                     self.timeline.append((elapsed + seconds(point.time_from_start) - start,
                                           dict(zip(trajectory.joint_names, point.positions)), None, target))
                 elapsed = self.timeline[-1][0]
-            elif target in ('scale_open', 'scale_close', 'open'):
-                value = choice['closed_finger'] if target == 'scale_close' else request['open_finger']
+            elif target in ('scale_open', 'scale_close', 'table_open', 'table_close', 'open'):
+                value = (choice['table_closed_finger'] if target == 'table_close' else
+                         choice['closed_finger'] if target == 'scale_close' else request['open_finger'])
                 # Joint goal is verified by native MTC. Interpolate for display only.
                 for fraction in np.linspace(.05, 1., 20):
                     position = finger + float(fraction) * (value - finger)
@@ -58,18 +59,27 @@ class PlanReplay:
             elif step.get('operation') == 'read_weight':
                 self.timeline.append((elapsed, {}, None, 'read_weight (virtual)'))
                 elapsed += 1.5  # Virtual pause only; no scale command or fabricated reading.
-            elif step.get('action') in ('scale_detach', 'scale_attach', 'detach'):
+            elif step.get('action') in ('scale_detach', 'scale_attach', 'table_detach', 'table_attach', 'detach'):
                 action = step['action']
                 attached = copy.deepcopy(self.attachment)
-                if action != 'scale_attach':
-                    data = choice['scale_settled_pose' if action == 'scale_detach' else 'object_settled_pose']
+                def transform(field):
                     from scipy.spatial.transform import Rotation
-                    world = np.eye(4)
-                    world[:3, :3] = Rotation.from_quat(data['orientation']).as_matrix()
-                    world[:3, 3] = data['position']
+                    result = np.eye(4)
+                    result[:3, :3] = Rotation.from_quat(choice[field]['orientation']).as_matrix()
+                    result[:3, 3] = choice[field]['position']
+                    return result
+                local = np.linalg.inv(matrix(attached.object.primitive_poses[0]))
+                if action.endswith('_attach'):
+                    key = 'table_grasp' if action == 'table_attach' else 'scale_regrasp'
+                    frame = 'table_regrasp_pose' if action == 'table_attach' else 'scale_regrasp_pose'
+                    if frame in choice:
+                        attached.object.pose = pose(np.linalg.inv(transform(key)) @ transform(frame) @ local)
+                else:
+                    world = transform({'table_detach':'table_settled_pose', 'scale_detach':'scale_settled_pose',
+                                       'detach':'object_settled_pose'}[action])
                     attached.link_name = 'world'
                     attached.object.header.frame_id = 'world'
-                    attached.object.pose = pose(world @ np.linalg.inv(matrix(attached.object.primitive_poses[0])))
+                    attached.object.pose = pose(world @ local)
                     attached.touch_links = []
                 self.timeline.append((elapsed, {}, attached, action))
         self.duration = elapsed

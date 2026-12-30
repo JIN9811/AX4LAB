@@ -8,6 +8,96 @@ import pytest
 pytest.importorskip('moveit_msgs')
 
 
+@pytest.mark.parametrize('case', ['fresh', 'still_blocked', 'solid', 'planning_failure', 'canceled'])
+def test_stationary_auto_reset_can_reobserve_one_uncertain_platen_edge(monkeypatch, tmp_path, case):
+    import mtc_printer_pick as pickup
+    y, x = np.indices((10, 10))
+    body = np.column_stack((x.ravel(), y.ravel(), (7 + 8*((x+y) % 2)).ravel())) * .001
+    if case == 'solid':
+        body[:, 2] = .010
+    def check():
+        if case == 'canceled':
+            raise RuntimeError('Canceled')
+    node = NS(region=NS(surface='utm_platen', z=0.), side='right', platen_obstacles=[body],
+              require_current_surface=lambda: None, assert_scan_empty=lambda: None, pick_check=check,
+              log=lambda *a, **kw: None)
+    captures, attempts = [], []
+    def observe(n, side, path):
+        captures.append(path)
+        return {'joints': {}, 'new': True}
+    def solve(*args, **kwargs):
+        attempts.append(kwargs['capture'])
+        if case == 'planning_failure':
+            raise RuntimeError('planning failure')
+        if case == 'fresh' and len(attempts) == 2:
+            assert kwargs['capture'][1]['new'] and 'scene_pending' not in kwargs
+            return 'solved'
+        raise pickup.PlatenOverlap('overlap')
+    monkeypatch.setattr(pickup, 'capture_frame', observe)
+    monkeypatch.setattr(pickup, 'set_phase', lambda *a: None)
+    monkeypatch.setattr(pickup, 'confirm_start', lambda *a, **k: None)
+    monkeypatch.setattr(pickup, '_solve_specimen_route', solve)
+    def plan():
+        return pickup.specimen_route(node, None, node, None, None, physical=True, scene_pending=object(),
+            continuation={'mtc': {'grasp_profile': 'held_place'}}, capture=(tmp_path/'view', {'joints': {}}))
+    if case == 'fresh':
+        assert plan() == 'solved'
+    else:
+        with pytest.raises(RuntimeError, match={'planning_failure':'planning failure',
+                                               'canceled':'Canceled'}.get(case,'overlap')):
+            plan()
+    assert len(captures) == (1 if case in ('fresh','still_blocked') else 0)
+    assert len(attempts) == 1 + len(captures)
+
+
+def test_reset_reobserves_before_a_component_can_be_selected(monkeypatch, tmp_path):
+    import mtc_printer_pick as pickup
+    import utm_setdown
+    seen = []
+    def ambiguous(node, folder, region, reference):
+        seen.append(folder.name)
+        raise ValueError('Multiple bodies have GraspNet contacts')
+    monkeypatch.setattr(pickup, 'platen_observation', ambiguous)
+    monkeypatch.setattr(utm_setdown, 'coordinate_pick', lambda *a: None)
+    monkeypatch.setattr(pickup, 'capture_frame', lambda *a: {'joints': {}})
+    monkeypatch.setattr(pickup, 'set_phase', lambda *a: None)
+    monkeypatch.setattr(pickup, 'confirm_start', lambda *a, **kw: None)
+    node = NS(region=NS(surface='utm_platen', z=0.), side='left',
+              require_current_surface=lambda: None, assert_scan_empty=lambda: None, pick_check=lambda: None,
+              log=lambda *a, **kw: None)
+    with pytest.raises(pickup.PlatenContactUncertain, match='Multiple bodies'):
+        pickup.specimen_route(node, None, node, None, None, physical=True,
+                              continuation={'mtc': {'grasp_profile': 'held_place'}},
+                              capture=(tmp_path/'view', {'joints': {}}))
+    assert seen == ['view', 'view-recheck']
+
+
+def test_reset_rechecks_an_edge_outside_the_load_before_planning(monkeypatch, tmp_path):
+    import mtc_printer_pick as pickup
+    y, x = np.indices((10, 10))
+    edge = np.column_stack((x.ravel(), y.ravel() + 40, (7 + 8*((x+y) % 2)).ravel())) * .001
+    node = NS(region=NS(surface='utm_platen', z=0.), side='right', platen_obstacles=[],
+              require_current_surface=lambda: None, assert_scan_empty=lambda: None, pick_check=lambda: None,
+              pick_object=NS(primitives=[NS(dimensions=[.05]*3)]), specimen_world=np.eye(4),
+              log=lambda *a, **kw: None)
+    folders = []
+    def observe(n, folder, region, reference):
+        folders.append(folder.name)
+        n.platen_obstacles = [edge]
+        return None, [], {}, 84
+    monkeypatch.setattr(pickup, 'reset_platen_observation', observe)
+    monkeypatch.setattr(pickup, 'capture_frame', lambda *a: {'joints': {}})
+    monkeypatch.setattr(pickup, 'set_phase', lambda *a: None)
+    monkeypatch.setattr(pickup, 'confirm_start', lambda *a, **kw: None)
+    # The second observation goes through the normal planner exactly once.
+    with pytest.raises(RuntimeError, match='No collision-free reachable grasp'):
+        pickup.specimen_route(node, None, node, None, None, physical=True,
+                              continuation={'mtc': {'grasp_profile': 'held_place'}},
+                              capture=(tmp_path/'view', {'joints': {}}))
+    assert folders == ['view', 'view-recheck']
+    assert node.platen_obstacles[0] is edge
+
+
 @pytest.mark.parametrize('elapsed', [0., 120., 180.])
 def test_printer_reaches_fourth_placeable_grasp_without_a_global_deadline(monkeypatch, tmp_path, elapsed):
     import mtc_printer_pick as pickup

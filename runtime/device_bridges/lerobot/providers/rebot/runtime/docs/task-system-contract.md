@@ -39,6 +39,12 @@ GUI 표현을 위해 성공한 알고리즘을 수정하지 않는다. 특히 D5
 - 추가·삭제·연결·순서·속성 변경은 GUI에 실제 조작 경로가 있어야 한다. 읽기 전용 실행 결과는 결과라고 표시한다. 지원하지 않는 임의 변경을 지원한다고 주장하지 않는다.
 - 문구·확대/축소·전체 보기·구성/실행 상태·라이브러리 접근은 공통 컴포넌트로 제공한다. 도메인에 따른 필드 차이는 허용하지만 작업마다 별도 화면 동작을 만들지 않는다.
 
+### Workflow rows and recording
+
+**Detailed** is the default across tasks. **Simple** uses the existing task tree and its saved layout. Both views use the same compact task cards. Each card represents a stored node. The **Add row** control inserts a catalog node through the existing editor operations. Multi-selection must preserve individual nodes and connections. Changing the view does not change the saved definition, execution mode, revision or recording boundaries.
+
+The canvas and recorder address a stage by its owning task node, branch or container path and local stage ID within the saved revision. The same local ID may occur on both arms. Use recorded events to label frames and keep an enclosing node when timing cannot distinguish the individual stages. The review editor can split and reassign those frames.
+
 ## 저장·API·실행·결과
 
 - `GET/PUT /api/tasks/{id}`의 작업 정의와 기대 리비전이 기준이다. 가져오기·복제는 초안이며 저장/실행을 자동으로 하지 않는다.

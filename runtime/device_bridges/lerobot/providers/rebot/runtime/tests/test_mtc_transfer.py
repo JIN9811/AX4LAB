@@ -19,6 +19,82 @@ from rebot_vr_mock.point_place import placement_targets
 from utm_specimen_faces import recorded_specimen_geometry, specimen_face_candidates
 
 
+@pytest.mark.parametrize('side', ['right','left'])
+@pytest.mark.parametrize('first', ['route','contact'])
+def test_infer_and_solve_from_frozen_view_while_clearing(monkeypatch,tmp_path,side,first):
+    from concurrent.futures import Future
+    from moveit_msgs.msg import RobotState
+    from rebot_vr_mock.grasp_search import Region
+    import mtc_contact
+    import mtc_printer_pick as pickup
+    NS = SimpleNamespace
+    home = Future()
+    moving, returned, planned = (threading.Event() for _ in range(3))
+    key = side+'_joint1'
+    current = {f'{side}_joint{i}': .3 for i in range(1, 7)}
+    initial = RobotState()
+    initial.joint_state.name,initial.joint_state.position = list(current),list(current.values())
+    scene = NS(robot_state=initial)
+    def retain(state):
+        assert not moving.is_set()
+        state.joint_state.position[0] = .301
+        return state
+    def log(event,**kw):
+        if event == 'MTC_PICK_ROUTE_READY':
+            planned.set()
+        elif event == 'MTC_PRINTER_PICK_PLANNED':
+            assert returned.is_set() and planned.is_set()
+    node = NS(side=side,stop_event=threading.Event(),state=lambda _: (None,current.copy()),
+              route_scene=lambda:scene,pick_live_start=retain,specimen_world=np.eye(4),
+              pick_object=NS(primitives=[NS(dimensions=[.05]*3)]),log=log,publish=lambda:None)
+    printer = 'printer_'+side
+    view = NS(region=Region(.8,.3,0.,.256,surface=printer,z=.3),revision=1,bed_revision=1)
+    def infer(*args):
+        # Inference starts without waiting for the pending return plan.
+        home.set_result(None)
+        assert moving.wait(2)
+        return None,[dict(index=0)],[(0,np.eye(4),False,.08)],100
+    def stroke(*args):
+        current[key] = 1.
+        moving.set()
+        if first=='route':
+            assert planned.wait(2)
+        current[key] = .3
+        node.pick_held = (time.monotonic(), {**current, key: .301})
+        returned.set()
+    def solve(*args,scene_override,**kw):
+        assert scene_override.robot_state.joint_state.position[0] == .301
+        assert scene.robot_state.joint_state.position[0] == .3
+        if first=='contact':
+            assert returned.wait(2)
+        return 0,list(pickup.ARM_STAGES),dict(arm_stages=pickup.ARM_STAGES,mtc_graph={})
+    def continuation(*args):
+        if first=='route':
+            assert current[key] == 1.
+    monkeypatch.setattr(mtc_contact,'stroke',stroke)
+    monkeypatch.setattr(pickup,'_checked_layout',lambda *a:{})
+    monkeypatch.setattr(pickup,'_printer',lambda *a:(np.eye(4),None))
+    monkeypatch.setattr(pickup,'environment_snapshot',lambda *a:())
+    monkeypatch.setattr(pickup,'graspnet_observation',infer)
+    monkeypatch.setattr(pickup,'prepare_continuation',continuation)
+    monkeypatch.setattr(pickup,'plan_segments',solve)
+    pickup.specimen_route(node,NS(printer=printer),view,None,(1.,1.),
+                          capture=(tmp_path,dict(time=time.time(),joints=current.copy())),physical=True,
+                          continuation={},home_pending=home,during=dict(kind='ForceControlledMove',params={}))
+    assert returned.is_set() and planned.is_set()
+
+
+def test_standalone_contact_ros_dispatch():
+    from rclpy.parameter import Parameter
+    from rebot_tasks.contact import STROKE, encode_contact
+    from rebot_tasks.contact_examples import bed_clear
+    p = bed_clear('right')['root']['params']
+    args = dict(project_id='bed-clear-right', revision=1, node_id='sweep', operation='run',
+                source='printer_right', destination=STROKE, side='right', mtc_spec=encode_contact(STROKE,p))
+    job = transfer.transfer_parameters([Parameter(k,value=v).to_parameter_msg() for k,v in args.items()])
+    assert job['contact'] == p
+
+
 def test_long_active_plan_keeps_fresh_capture_but_still_checks_current_joints(monkeypatch):
     clock = [105.]
     monkeypatch.setattr(transfer.time, 'time', lambda: clock[0])
@@ -38,6 +114,34 @@ def test_long_active_plan_keeps_fresh_capture_but_still_checks_current_joints(mo
     node.stop_event.set()
     with pytest.raises(RuntimeError, match='canceled'):
         transfer.confirm_start(node, meta, reference, physical=True, planning_started_at=started)
+
+
+@pytest.mark.parametrize('side,other', [('left', 'right'), ('right', 'left')])
+def test_sweep_return_uses_frozen_command_only_on_the_moving_arm(side, other):
+    goal = {f'{side}_joint{i}': 0. for i in range(1, 7)}
+    joint = f'{side}_joint1'
+    goal[joint] = -.508
+    original = {**goal, joint: -.5013135, f'{other}_joint2': 0.}
+    actual = {**original, joint: -.5288}
+    held = goal.copy()
+    node = SimpleNamespace(side=side, stop_event=threading.Event(), state=lambda _: (None, actual),
+                           pick_held=(time.monotonic(), held), log=lambda *a, **kw: None)
+    def check():
+        return transfer.confirm_start(node, {'time': time.time()}, original, physical=True, contact_return=goal)
+    assert check() == actual
+    actual[joint] = goal[joint] + np.deg2rad(5.)
+    assert check() == actual
+    actual[joint] += .0001
+    with pytest.raises(RuntimeError, match='Contact return'):
+        check()
+    actual[joint] = goal[joint]
+    held[joint] += .01
+    with pytest.raises(RuntimeError, match='Contact return'):
+        check()
+    held.update(goal)
+    actual[f'{other}_joint2'] += .03
+    with pytest.raises(RuntimeError, match='arm moved'):
+        check()
 
 
 @pytest.mark.parametrize('started', [None, 299., 301.])
@@ -930,3 +1034,70 @@ def test_transfer_waits_for_owner_idle_sample_only(monkeypatch):
     monkeypatch.setattr('mtc_transfer.time.sleep', sleeps.append)
     wait_transfer_handoff(SimpleNamespace(state=read))
     assert calls == [False, False, True] and sleeps == [.02]
+
+
+@pytest.mark.parametrize("read_scene", [True, False])
+def test_only_scene_reads_retry_a_lost_ros_reply(read_scene):
+    from concurrent.futures import Future
+    from grasp_pick import PickMixin
+    from moveit_msgs.srv import GetPlanningScene, ApplyPlanningScene
+
+    calls, removed = [], []
+    def send(req):
+        calls.append(Future())
+        return calls[-1]
+    def wait(future, timeout):
+        if len(calls) == 1:
+            raise RuntimeError("ROS request timed out")
+        future.set_result("fresh")
+        return future.result()
+
+    client = SimpleNamespace(srv_name="test", wait_for_service=lambda **kw: True,
+                             call_async=send, remove_pending_request=removed.append)
+    node = SimpleNamespace(pick_scene=client, await_future=wait, log=lambda *args, **kw: None)
+    if read_scene:
+        assert PickMixin.pick_service(node, client, GetPlanningScene.Request()) == "fresh"
+        assert len(calls) == 2
+    else:
+        with pytest.raises(RuntimeError, match="ROS request timed out"):
+            PickMixin.pick_service(node, client, ApplyPlanningScene.Request())
+        assert len(calls) == 1
+    assert removed == [calls[0]] and calls[0].cancelled()
+
+
+def test_tall_regrasp_changes_approach_only():
+    from table_regrasp import _platen_options
+    support = Region(.32, 0., 0., .15, surface='utm_platen', z=.08, circle=True, ceiling=.367)
+    paths = _platen_options(1, np.eye(4), np.array([.064, .050, .050]), np.eye(4),
+                            np.array([.32, 0., .08]), support, (.033, .055))
+    assert [p['pre'][2, 3] - p['final'][2, 3] for p in paths[:3]] == pytest.approx([.027, .033, .055])
+    for p in paths[1:3]:
+        np.testing.assert_allclose(p['final'], paths[0]['final'])
+        np.testing.assert_allclose(p['hover'], paths[0]['hover'])
+
+
+def test_warm_surface_validation_reads_live_snapshot(monkeypatch):
+    from grasp_pick import PickMixin
+    snapshots = iter(["first", "moved"])
+    seen = []
+    node = SimpleNamespace(region=SimpleNamespace(surface="utm_platen"),
+                           pick_planner=SimpleNamespace(status=lambda: {"ready": True}),
+                           route_scene=lambda: next(snapshots))
+    monkeypatch.setattr("grasp_support_scene.validate_support_scene",
+                        lambda scene, region: seen.append((scene, region.surface)))
+    PickMixin.check_pick_surface_scene(node)
+    PickMixin.check_pick_surface_scene(node)
+    assert seen == [("first", "utm_platen"), ("moved", "utm_platen")]
+
+
+@pytest.mark.parametrize('side', ['left', 'right'])
+def test_table_fallback_supplies_only_requested_solver_seeds(side):
+    from mtc_transfer import seed_table_candidates
+    arm = {f'{side}_joint{i}': .1*i for i in range(1, 7)}
+    spec = {'branches':[{'stages':[{'target':t, 'solver':'seeded_ompl'} for t in ('pregrasp','carry')]}]}
+    pool = [{}, {'carry_seed': (.25,) * 6}]
+    seed_table_candidates(pool, spec, side, arm)
+    assert all(len(c[k+'_seed']) == 6 for c in pool for k in ('pregrasp','carry'))
+    assert pool[1]['carry_seed'] == (.25,) * 6
+    if side == 'left':
+        assert pool[0]['pregrasp_seed'] == tuple(arm.values())

@@ -1,6 +1,7 @@
 from types import SimpleNamespace as N
 import numpy as np
-from ax4lab_scene_bridge import Bridge
+from ax4lab_scene_bridge import Bridge, add_collision_geometry
+from geometry_msgs.msg import Point
 from moveit_msgs.msg import CollisionObject
 from shape_msgs.msg import Mesh
 
@@ -31,3 +32,37 @@ def test_missing_bed_is_added_back_with_geometry():
     scene,_,_=Bridge.build(n,layout(),bed_only=True)
     left=next(o for o in scene.world.collision_objects if o.id=='ax4lab_left_bed_z')
     assert left.operation==CollisionObject.ADD and left.meshes
+
+def test_changed_frame_is_replaced_while_existing_bed_only_moves(tmp_path,monkeypatch):
+    import json
+    import ax4lab_scene_bridge
+    n=node()
+    n.current_ids=Bridge.build(n,layout())[2]
+    n.meshes={'frame':Mesh(), 'bed':Mesh()}
+    monkeypatch.setattr(ax4lab_scene_bridge,'ASSETS',tmp_path)
+    index={'printer':[{'group':'fixed','key':'new-frame'},{'group':'bed_z','key':'bed'}]}
+    (tmp_path/'index.json').write_text(json.dumps(index))
+    Bridge.refresh_assets(n,layout())
+    assert set(n.meshes)=={'bed'}
+    scene,markers,_=Bridge.build(n,layout())
+    for obj in scene.world.collision_objects:
+        assert obj.operation==(CollisionObject.ADD if obj.id.endswith('_fixed') else CollisionObject.MOVE)
+    assert 'new-frame.dae' in markers.markers[0].mesh_resource
+
+def test_box_only_proposals_see_the_existing_apron_and_straight_desk_edge():
+    for asset,lower,upper,depth in [
+        ('foamboard',(-.015,-.45,-.089),(.005,.45,.089),.020),
+        ('desk',(-.76,-.31,.73),(.76,.3,.748),.010),
+    ]:
+        mesh=Mesh(vertices=[Point(x=x,y=y,z=z) for x in (lower[0],upper[0])
+                            for y in (lower[1],upper[1]) for z in (lower[2],upper[2])])
+        obj=CollisionObject()
+        add_collision_geometry(obj,asset,mesh)
+        assert bool(obj.meshes)==(asset=='desk')
+        assert len(obj.primitives)==len(obj.primitive_poses)==1
+        p=obj.primitive_poses[0].position
+        center=np.array([p.x,p.y,p.z])
+        size=np.array(obj.primitives[0].dimensions)
+        np.testing.assert_allclose(center-size/2,lower)
+        np.testing.assert_allclose(center+size/2,upper if asset=='foamboard' else (.76,-.30,.748))
+        np.testing.assert_allclose(size[0 if asset=='foamboard' else 1],depth)

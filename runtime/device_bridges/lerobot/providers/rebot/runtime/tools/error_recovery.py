@@ -49,6 +49,9 @@ class RecoveryCoordinator(Node):
         self.create_service(Trigger,'/planning/recovery/status',self.status_service,callback_group=self.group)
         self.create_service(SetBool,'/planning/recovery/config',self.configure,callback_group=self.group)
         self.create_service(Trigger,'/planning/recovery/start',self.start_service,callback_group=self.group)
+        for side in ('left','right','both'):
+            self.create_service(Trigger,'/planning/recovery/hold/'+side,
+                lambda req,res,s=side:self.reset_service(s,req,res),callback_group=self.group)
         self.create_service(Trigger,'/planning/recovery/cancel',self.cancel_service,callback_group=self.group)
         self.create_timer(.25,self.tick,callback_group=self.group)
 
@@ -73,15 +76,16 @@ class RecoveryCoordinator(Node):
         value=self.output.get('motor_fault_incident') or {}
         return value if isinstance(value,dict) else {}
 
-    def eligible(self):
+    def eligible(self,*,home=True):
         fault=self.incident()
+        services=('owner_start','gate','mode') + (('home',) if home else ())
         return (not self.busy and time.monotonic()-self.output_at<.75
                 and not self.output.get('recovery',{}).get('busy')
                 and bool(self.output.get('fault')) and bool(fault.get('id'))
                 and not fault.get('blocked_reason')
                 and fault.get('side') in ('left','right') and fault.get('motor_id') in range(1,7)
                 and fault.get('flags') in (2,16,18) and not self.ledger.attempted(fault['id'])
-                and all(self.rpc_clients[k].service_is_ready() for k in ('owner_start','gate','home','mode')))
+                and all(self.rpc_clients[k].service_is_ready() for k in services))
 
     def status(self):
         with self.lock:
@@ -107,13 +111,25 @@ class RecoveryCoordinator(Node):
         except Exception as exc:response.success=False;response.message=str(exc)
         return response
 
-    def begin(self):
+    def begin(self,*,home=True,side='both'):
         with self.lock:
-            if not self.eligible():raise ValueError('No eligible new motor fault, owner unavailable, or this fault was already attempted')
+            if not self.eligible(home=home):raise ValueError('No eligible new motor fault, owner unavailable, or this fault was already attempted')
+            if not home:
+                isolated=self.output.get('isolated_reset_side')
+                if isolated!=self.incident()['side'] or side not in ('both',isolated):
+                    raise ValueError('No isolated motor ready for reset on the selected arm')
             self.incident_id=self.incident()['id']
             self.attempt_id=self.ledger.begin(self.incident_id)
             self.busy=True;self.cancel_event.clear();self.current_phase='QUIESCING';self.message='Recovery requested; retaining support'
-            self.worker=threading.Thread(target=self.run,daemon=True);self.worker.start()
+            self.worker=threading.Thread(target=self.run,kwargs={'home':home},daemon=True);self.worker.start()
+
+    def reset_service(self,side,request,response):
+        try:
+            self.begin(home=False,side=side)
+            response.success=True
+            response.message='Isolated joint recovery requested. Retaining HOLD without Home.'
+        except Exception as exc:response.success=False;response.message=str(exc)
+        return response
 
     def start_service(self,request,response):
         try:self.begin();response.success=True;response.message=json.dumps(self.status())
@@ -250,8 +266,8 @@ class RecoveryCoordinator(Node):
             except Exception as exc:errors.append(str(exc))
         if errors:raise RuntimeError('Recovery cleanup unconfirmed: '+'; '.join(errors))
 
-    def run(self):
-        try:recover_and_home(self,self.attempt_id)
+    def run(self,*,home=True):
+        try:recover_and_home(self,self.attempt_id,home=home)
         except Exception as exc:self.phase('CANCELED' if self.cancel_event.is_set() else 'FAILED',str(exc))
         finally:
             with self.lock:self.busy=False

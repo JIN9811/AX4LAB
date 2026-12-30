@@ -81,6 +81,34 @@ def _reserve(action):
         raise HTTPException(409, str(exc)) from exc
 
 
+async def _settle_finished(transport, cell, run=None):
+    session = cell.pending_mtc_run()
+    if not session or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", session):
+        return False
+    try:
+        if run is None:
+            result = await transport.request("GET", "/runs/" + session, target="physical")
+            run = _response(result.as_httpx())
+        if run.get("id") != session or run.get("execution_target") != "physical":
+            return False
+        if run.get("status") != "FAILED":
+            return cell.observe_manual("rs.run.status", run)
+        status = await transport.request("GET", "/status", target="physical")
+        return cell.settle_idle_mtc(run, _response(status.as_httpx()))
+    except HTTPException:
+        # Keep the original failure visible when the owner cannot be reached.
+        return False
+
+
+async def reserve_after_run(transport, action):
+    try:
+        return _reserve(action)
+    except HTTPException as exc:
+        if exc.detail != "WORKCELL_OCCUPIED" or not await _settle_finished(transport, _workcell()):
+            raise
+    return _reserve(action)
+
+
 async def _recover_mtc(transport, path, **kwargs):
     """The console reconciles in place. Physical motor recovery is a separate operation."""
     from experiments.workcell import Busy
@@ -117,7 +145,7 @@ async def manual_request(transport, method, path, **kwargs):
         return await transport.request(method, path, **kwargs)
     entry = None
     if method == "POST" and name == "/runs":
-        cell, entry = _reserve("rs.run.start")
+        cell, entry = await reserve_after_run(transport, "rs.run.start")
     elif method == "POST" and name == "/mtc/recover":
         return await _recover_mtc(transport, path, **kwargs)
     elif method == "POST" and name == "/recovery/start":
@@ -141,6 +169,8 @@ async def manual_request(transport, method, path, **kwargs):
         elif entry:
             cell.record_manual(entry, data, synchronous=name != "/runs")
         elif isinstance(data, dict):
+            if name.startswith("/runs/") and data.get("status") == "FAILED":
+                await _settle_finished(transport, _workcell(), data)
             rows = data.get("runs") if name == "/runs" else [data]
             for row in rows if isinstance(rows, list) else []:
                 if isinstance(row, dict) and row.get("id"):

@@ -77,6 +77,29 @@ def test_raw_and_mechanical_both_survive_reconnect_and_next_restart(gap, tmp_pat
     assert again.native_gripper_position == g.raw[0]
 
 
+def test_released_low_alias_with_other_arm_holding(gap, tmp_path):
+    g = gap
+    now = time.time()
+    feed(tmp_path, g, now, observation(g, now))
+    low = g.expected - math.tau
+    s = dict(state(g, now), enabled=True, feedback_errors={}, raw={g.side:[0.]*6+[low]},
+             released_sides=[g.side], off_unconfirmed=[])
+    from wrist_feedback import idle_sample
+    assert idle_sample(s, g.side, now)
+    for change in (dict(released_sides=[]), dict(off_unconfirmed=[g.side]), dict(fault='fault'),
+                   dict(tracking={g.side:True}), dict(commanded_velocity={g.side:[0.]*6})):
+        assert not idle_sample(dict(s, **change), g.side, now)
+        assert not g.sink.idle_turn_windows(tmp_path, dict(s, **change), now)
+    r = g.sink.Reader('offline', g.zero, g.side, TurnAnchor(low, g.raw[0], True))
+    assert r.read()[6] == pytest.approx(low)
+    r.turn_window = g.sink.idle_turn_windows(tmp_path, s, now)[g.side]
+    g.raw[0] += .001
+    assert r.read()[6] == pytest.approx(g.expected + .001)
+    assert r.read()[6] == pytest.approx(g.expected + .001)
+    s['raw'][g.side][6] = g.expected
+    assert not idle_sample(s, g.side, now)
+
+
 def test_interrupted_contact_does_not_replace_anchor(gap):
     g = gap
     for _ in range(3):

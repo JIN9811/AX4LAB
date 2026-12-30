@@ -1,5 +1,5 @@
 import {createContext,useContext,useEffect,useState} from 'react';
-import {Copy,ClipboardPaste,Group,AlignHorizontalJustifyCenter,AlignVerticalJustifyCenter,X} from 'lucide-react';
+import {Copy,ClipboardPaste,AlignHorizontalJustifyCenter,AlignVerticalJustifyCenter,X} from 'lucide-react';
 import {alignPositions} from '../selection';
 import {useLocale} from '../i18n';
 
@@ -11,7 +11,7 @@ export function SelectionClipboard({children}){
 
 // Keep the inspector's single active node separate from the edit selection.
 // A selection is never part of a saved task or sent to the executor.
-export function useSelection({nodes,selected,busy,kind,copy,paste,group,align}){
+export function useSelection({nodes,selected,busy,kind,copy,paste,align}){
  const local=useState(null);
  const [clip,setClip]=useContext(Clipboard)??local;
  const [marks,setMarks]=useState(null);
@@ -38,8 +38,7 @@ export function useSelection({nodes,selected,busy,kind,copy,paste,group,align}){
    } else if(command==='paste'&&clip?.kind===kind){
     if(paste(clip,ids.at(-1))!==false)clear();
    } else if(ids.length>1){
-    if(command==='group'&&group){if(group(ids)!==false)clear();}
-    else if(command==='x'||command==='y'){align(alignPositions(nodes,ids,command));setFeedback('');}
+    if(command==='x'||command==='y'){align(alignPositions(nodes,ids,command));setFeedback('');}
    }
   } catch(e){setFeedback(message(e.message));}
  };
@@ -59,7 +58,7 @@ export function useSelection({nodes,selected,busy,kind,copy,paste,group,align}){
  const toggle=()=>{if(picking)clear();else{setPicking(true);setMarks([]);}};
  const active=!busy&&(picking||!!marks);
  const decorate=node=>active?{...node,className:ids.includes(node.id)?'multi-picked':'multi-dim',selected:false}:node;
- return {pick,clear,decorate,active,toggle,ids,act,feedback,canGroup:!!group,canPaste:clip?.kind===kind};
+ return {pick,clear,decorate,active,toggle,ids,act,feedback,canPaste:clip?.kind===kind};
 }
 
 export function SelectionBar({selection:s}){
@@ -71,7 +70,6 @@ export function SelectionBar({selection:s}){
   <button type="button" disabled={!s.canPaste} title={t('Paste nodes')+' (Ctrl+V)'} aria-label={t('Paste nodes')} onClick={()=>s.act('paste')}><ClipboardPaste size={16}/></button>
   <button type="button" disabled={s.ids.length<2} title={t('Arrange in a row')} aria-label={t('Arrange in a row')} onClick={()=>s.act('x')}><AlignVerticalJustifyCenter size={16}/></button>
   <button type="button" disabled={s.ids.length<2} title={t('Arrange in a column')} aria-label={t('Arrange in a column')} onClick={()=>s.act('y')}><AlignHorizontalJustifyCenter size={16}/></button>
-  <button type="button" disabled={!s.canGroup||s.ids.length<2} title={t(s.canGroup?'Group nodes':'Transfer branches have a fixed structure')} aria-label={t('Group nodes')} onClick={()=>s.act('group')}><Group size={16}/></button>
   <button type="button" aria-label={t('Clear selection')} title={t('Clear selection')+' (Esc)'} onClick={s.clear}><X size={16}/></button>
  </div>;
 }

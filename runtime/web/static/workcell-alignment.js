@@ -1,6 +1,8 @@
 const url = '/api/lerobot/b601/workcell-alignment';
 const form = document.querySelector('#measure');
 const submit = form.querySelector('button');
+const paired = form.querySelector('#paired');
+let alignmentId = '';
 const revision = document.querySelector('#revision');
 const measurement = document.querySelector('#measurement');
 const results = document.querySelector('#results');
@@ -13,7 +15,8 @@ let submitting = false;
 let refreshVersion = 0;
 
 async function request(options) {
-  const response = await fetch(url, options);
+  const query = alignmentId && !options.method ? '?alignment=' + encodeURIComponent(alignmentId) : '';
+  const response = await fetch(url + query, options);
   const value = await response.json();
   if (!response.ok || value.ok === false) {
     throw Error('Alignment status unconfirmed. Check the latest measurement before retrying.');
@@ -28,7 +31,9 @@ function selectedTargets() {
 function updateButton() {
   const busy = submitting || active.has(status?.job?.status);
   form.querySelector('fieldset').disabled = busy;
-  submit.disabled = !status || busy || !selectedTargets().length;
+  const targets = selectedTargets();
+  submit.disabled = !status || busy || !targets.length;
+  paired.disabled = submit.disabled || !targets.some(key => key.startsWith('printer_'));
 }
 
 function showError(value) {
@@ -131,6 +136,7 @@ async function refresh() {
     if (version !== refreshVersion) return;
     status = value;
     render(status);
+    if (alignmentId && status.job?.id === alignmentId && !active.has(status.job.status)) alignmentId = '';
   } catch (failure) {
     if (version !== refreshVersion) return;
     status = null;
@@ -143,14 +149,16 @@ async function refresh() {
 form.addEventListener('change', updateButton);
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  if (submit.disabled) return;
-  const body = JSON.stringify({revision: status.revision, bed_revision: status.bed_revision, targets: selectedTargets()});
+  const withWrist = event.submitter === paired;
+  if (submit.disabled || (withWrist && paired.disabled)) return;
+  const body = JSON.stringify({revision: status.revision, bed_revision: status.bed_revision, targets: selectedTargets(), method: withWrist ? "d555_d405" : "d555"});
   submitting = true;
   refreshVersion++;
   updateButton();
   showError('');
   try {
-    await request({method: 'POST', headers: {'Content-Type': 'application/json'}, body});
+    const result = await request({method: 'POST', headers: {'Content-Type': 'application/json'}, body});
+    alignmentId = withWrist ? result.job.id : '';
   } catch (failure) {
     showError(failure.message);
   } finally {

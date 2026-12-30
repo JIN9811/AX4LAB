@@ -28,7 +28,7 @@ def read_model(node):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('op',choices=['feedback-modes','reset-communication','hold','torque-on','torque-off','reset-errors','ready','operator-ready','rearm','model-state','teach-start','teach-stop','teach-save'])
+    parser.add_argument('op',choices=['feedback-modes','reset-communication','hold','torque-on','torque-off','reset-errors','reset-hold','ready','operator-ready','rearm','model-state','teach-start','teach-stop','teach-save'])
     parser.add_argument('--arm',choices=['left','right','both'],default='both')
     parser.add_argument('--name')
     args=parser.parse_args()
@@ -69,8 +69,9 @@ def main():
             kind=Trigger;name='/hardware/reset_communication';request=kind.Request()
         elif args.op=='feedback-modes':
             kind=Trigger;name='/hardware/feedback_modes';request=kind.Request()
-        elif args.op in ('hold','rearm','reset-errors'):
+        elif args.op in ('hold','rearm','reset-errors','reset-hold'):
             name={'hold':'/hardware/hold','rearm':'/planning/rearm',
+                  'reset-hold':f'/planning/recovery/hold/{args.arm}',
                   'reset-errors':f'/hardware/reset_errors/{args.arm}'}[args.op]
             kind=Trigger
             request=kind.Request()

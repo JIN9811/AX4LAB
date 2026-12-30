@@ -16,7 +16,7 @@ rebot-planning rviz        # 같은 검색/놓기 화면·메뉴 복구. 이미 
 # 팔을 받쳐둔 상태에서만 명시적으로 토크 해제
 rebot-planning torque off --arm both
 # --arm left / right로 한쪽만 지정할 수도 있음
-rebot-planning reset-errors --arm both  # 실제 모터가 OFF인지 기존 코드로 확인한 뒤 리셋
+rebot-planning reset-errors --arm both  # Route to the current motor owner and retain healthy torque
 ```
 
 `start`는 정상 세션이 이미 실행 중이면 모터를 다시 켜지 않고 전체 구성요소의 준비 상태를 다시 확인한다. 실행 중인 검색 worker와 RViz는 재사용하고, 없는 것만 시작한다. `stop`은 자동 토크 OFF/리셋을 하지 않는다. 종료 시 마지막으로 확인된 목표각·지지 토크를 저장하고, 모터 소켓을 닫은 뒤 중력보상 프로세스와 컨테이너를 종료한다. 컴퓨터가 종료 후 계속 명령을 갱신한다는 뜻은 아니다.
@@ -25,7 +25,7 @@ rebot-planning reset-errors --arm both  # 실제 모터가 OFF인지 기존 코�
 
 새 owner를 시작할 때는 `--startup-reset-if-off`로 기존 `startup_reset()`을 먼저 실행한다. 양팔 모두 실제 OFF이면 기존 리셋 절차를 실행하고, ON/HOLD이면 리셋을 생략한다. 상태 응답이 없으면 실패로 종료한다. 이후 자동 enable 없이 실측을 읽는다. 그 값과 저장한 지지 목표로 모델을 준비하고, MoveIt 파이프라인·양팔 trajectory action이 준비된 후 기존 토크 ON 경로를 호출한다. 이미 RUNNING인 모터는 기존 HOLD 복원 검사를 거치며 disable/reset을 보내지 않는다. 정상 자세의 실측값으로 기존 지지 목표를 덮어쓰지 않는다. 리셋이 필요한 오류가 ON/HOLD 상태로 남아 있으면 자동 해제하지 않고 중단한다. `start`/`restart --no-auto-reset-errors`로 조건부 자동 리셋을 생략할 수 있다.
 
-토크 ON은 실행 중인 세션에서만 제공한다. 정지한 상태에서는 `start`로 중력보상까지 준비한다. OFF와 오류 리셋은 세션이 꺼져 있으면 기존 단발 CAN 명령을 사용한다. 오류 리셋에는 실제 OFF 상태 확인이 필요하며, OFF를 자동으로 수행하지 않는다. 한쪽만 ON이면 양팔이 모두 준비될 때까지 플래닝 HOLD를 유지한다.
+For a manual reset, the CLI first uses the active controller or native StarArm loop. A CAN feedback retry retains HOLD. A single eligible planning joint can recover without Home. The native loop and standalone command only clear confirmed stopped drives in a mixed bank. No reset issues a torque OFF command. A full bank reset requires that bank to be stopped. See [reset behavior by owner](../../README.md#reset-errors-while-retaining-support).
 
 ## 전체 구성요소 기동·종료 (2026-12-09)
 

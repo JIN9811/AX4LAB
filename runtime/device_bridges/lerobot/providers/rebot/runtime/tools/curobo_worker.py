@@ -14,6 +14,18 @@ BATCH = 4
 MAX_BOXES = 64
 
 
+def camera_box_spheres(half, rot, pos):
+    """Cover the D405 box corners as well as its centre in the proposal model."""
+    import numpy as np
+    # Circumscribe each cell, rather than fitting a single row of inscribed
+    # spheres through the housing. The nominal 23 x 42 x 42 mm case uses 18.
+    counts = np.ceil(2 * half / .015).astype(int)
+    cell_half = half / counts
+    radius = float(np.linalg.norm(cell_half))
+    return [dict(center=(rot @ ((2 * np.array(i) + 1) * cell_half - half) + pos).tolist(), radius=radius)
+            for i in np.ndindex(*counts)]
+
+
 def configuration(params, folder, side):
     """Build the active arm from the exact URDF used by the native worker."""
     import numpy as np
@@ -75,6 +87,9 @@ def configuration(params, folder, side):
                         break
                     spheres.setdefault(name,[]).append(dict(center=(rot@centers[i]+pos).tolist(),radius=float(radii[i])))
                     score = np.minimum(score,np.linalg.norm(centers-centers[i],axis=1)-radii[i])
+                continue
+            if name == prefix + 'camera_link':
+                spheres.setdefault(name, []).extend(camera_box_spheres(half, rot, pos))
                 continue
             extent = bounds[1] - bounds[0]
             axis = int(extent.argmax())

@@ -53245,8 +53245,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 130128,
-          "sha256": "5ebb735ea43aa571affb7ac0aff0857ddee03bbbb31584e0c477998444e31405"
+          "size": 130746,
+          "sha256": "74b63c5ab3b7a03d5faa652ab9c7edd5fc4b93a0e861c7e2b1a046656aca4a38"
         }
       },
       "runtime/agents/manipulation/frontend/live_report.js": {
@@ -53335,14 +53335,14 @@
       },
       "runtime/device_bridges/lerobot/README.md": {
         "previous_identity": {
-          "sha256": "c713848e7d3c6d720fedab730645636e2e690511e12a33039aa0815735d79957",
+          "mode": "100644",
           "size": 2448,
-          "mode": "100644"
+          "sha256": "c713848e7d3c6d720fedab730645636e2e690511e12a33039aa0815735d79957"
         },
         "current_identity": {
-          "sha256": "38c03dde7541393e0ba894d9af16fc9cb370304195725fc4ef3a232316ddd55d",
-          "size": 4465,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 5226,
+          "sha256": "ae952a7321523ab983119cd734992b596cb5bf7352f47bd66b1b06ed22fcee8a"
         }
       },
       "runtime/device_bridges/lerobot/module.py": {
@@ -53377,8 +53377,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 19538,
-          "sha256": "87e50238d77a4b2e392785be33cb7a367a98d5cab31eabf806f080b2577ca9f1"
+          "size": 19571,
+          "sha256": "c95b79dae01a56b6624c2330b0c41bbef92cc38836f365a0a2c0f0d45f78b389"
         }
       },
       "runtime/device_bridges/windows_pyautogui/README.md": {
@@ -53617,20 +53617,20 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 5446,
-          "sha256": "2a4e19e234b5c081238cd499fa6fd7b6762c89b393874a77de4ab93995f3b566"
+          "size": 5531,
+          "sha256": "a440375e8c9685a05909a326053a619852503180e524d93529000d9dbbed71c1"
         }
       },
       "runtime/scripts/lerobot_pi05_rollout_wrapper.py": {
         "previous_identity": {
-          "sha256": "58525527c6432c9fbf97d975722a29186306b3f7b1bc93e87c59b0836a775032",
+          "mode": "100644",
           "size": 3953,
-          "mode": "100644"
+          "sha256": "58525527c6432c9fbf97d975722a29186306b3f7b1bc93e87c59b0836a775032"
         },
         "current_identity": {
-          "sha256": "2cab107d8d4d495bfe638625cdc170fcd29fcd07735f7c62a9dc351a4d020c3c",
-          "size": 4104,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 4181,
+          "sha256": "f2bd1d9d23ad75c66a3dacf3d578b03dc6ab7f0cdfaa264ec501c9229e7eee6d"
         }
       },
       "runtime/tests/integration/test_lerobot_gui_api.py": {
@@ -54735,14 +54735,14 @@
       },
       ".env.example": {
         "previous_identity": {
-          "sha256": "9fb0785cef4077a37c33470f2220746ba37a14c605ec23f704fea91a74516354",
+          "mode": "100644",
           "size": 2771,
-          "mode": "100644"
+          "sha256": "9fb0785cef4077a37c33470f2220746ba37a14c605ec23f704fea91a74516354"
         },
         "current_identity": {
-          "sha256": "56528126b2edceb834b636aff2f23c5b4f1126981f68c3a2ed9f54520b4a15fd",
-          "size": 3154,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 3356,
+          "sha256": "8d00e6e09f18cb42d943d8614037e1aa7616aad2bcce7510c563653256a97b95"
         }
       },
       "runtime/app/bootstrap.py": {
@@ -54753,8 +54753,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 20742,
-          "sha256": "0900cf896b5ab8feb1e9e0e4684e2b369c784ab4daaf90ebf587bc307b2ae32a"
+          "size": 21011,
+          "sha256": "ed0550812ce2127073791e432b6b009264be4983387eab8c57b38e0910b7a7d1"
         }
       },
       "runtime/app/controller.py": {
@@ -54771,14 +54771,14 @@
       },
       "runtime/backends/nemoclaw_vllm_runtime.py": {
         "previous_identity": {
-          "sha256": "16ee5bea3606217d07a9ba94c65eff19a8b3b7a82341648a2b5cefa575d0353e",
+          "mode": "100644",
           "size": 17107,
-          "mode": "100644"
+          "sha256": "16ee5bea3606217d07a9ba94c65eff19a8b3b7a82341648a2b5cefa575d0353e"
         },
         "current_identity": {
-          "sha256": "714411e16a5b08de5dec97c26d072fcc8457bac003c075f39f0e03266dfc8bcb",
-          "size": 20142,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 21830,
+          "sha256": "b947e95070d3840a09e7b93ad26798d731ad3d77e77d6795eb8d00e5ce85cbc6"
         }
       },
       "runtime/distribution-files.json": {
@@ -54893,16 +54893,16 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 71400,
-          "sha256": "6aa81a107816c3b22d4d218aac0af5a61dcd5b89577ffae9a84c62a7d361c820"
+          "size": 72305,
+          "sha256": "544380f486dc12ea9d625b12e930109ea420ee616e4aa4f17ecf4e059774532c"
         }
       },
       "runtime/app/llm_connections.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "236554320b59ea5a8257502efb84f954b2cf5e28b8eaa5ed617cc64ec8498913",
-          "size": 20720,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 21496,
+          "sha256": "b8eca30d6204d007c88a7035971b2f3475e3166a2c28660769ca383ab89ec94b"
         }
       },
       "runtime/app/main.py": {
@@ -54920,9 +54920,9 @@
       "runtime/tests/integration/test_llm_connections_api.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "f40db328a3be03ba926b52f23042f1b149b3ee4b6017fae180a5a33d021e4642",
-          "size": 10329,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 11732,
+          "sha256": "de07fb7533daf94bffdca14d8d24398605ac2c887084a7a04c862005bd2fb918"
         }
       },
       "runtime/tests/unit/test_llm_connections.py": {
@@ -54941,8 +54941,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 70041,
-          "sha256": "673609fdd5a7c9ce4f7bb18554f7fd463d4953dfe350112be531adc11f2327c4"
+          "size": 70647,
+          "sha256": "62862d2e15b39068b0cc73bcb06853f226db28029bf0af7d21d67006ac820ce2"
         }
       },
       "runtime/web/static/llm_connections.css": {
@@ -54956,9 +54956,9 @@
       "runtime/web/static/llm_connections.js": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "451f107996d56c325730db3b1524cca485416cc90263a74e314bcc475665efb8",
-          "size": 19518,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 20063,
+          "sha256": "379030d50de137b4553acb4b141bf087261b5cc06f155f796a5c80dc02531b29"
         }
       },
       "runtime/web/templates/index.html": {
@@ -54969,16 +54969,16 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 13641,
-          "sha256": "69fcd6fa106cc2ce086c80cf745075281a7733b53c201487d9e625ec9910c3b9"
+          "size": 13662,
+          "sha256": "4e3fe5f6e3d8fda36257e87a8ff2616a297b27038614d2dd9012540a7b8c967f"
         }
       },
       "runtime/web/templates/llm_connections.html": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "caab72432ef03bdfa6394619ccc05e52a21904d52ec4b83511c2ea54c6858272",
-          "size": 6467,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 6488,
+          "sha256": "1634860772a1c5748ca3a6280d3f09cc8119b59e6bc1ab94e743175347a9ca58"
         }
       },
       "runtime/web/templates/partials/api_key_dialog.html": {
@@ -54992,9 +54992,9 @@
       "runtime/web/templates/partials/llm_control.html": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "ff43e242a7abae16e79187c9cfa539d789c99ac27ae526ac30d8fa50dcbb947b",
-          "size": 2068,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 2065,
+          "sha256": "9eb8ef5438fb864db62c9e9cbd68df61ba49f8c5fa8f8d7f9bd7450249306a85"
         }
       },
       "system/maintenance/plans/2026-10-25-llm-connections.md": {
@@ -55013,8 +55013,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 55500,
-          "sha256": "11a490f3daf402407f4aa25621eede01b3ec81e40d40c53594110b0610235178"
+          "size": 57210,
+          "sha256": "ea368e217fa3bf000c2b6d3275460dc4248181be8d757e06d55b39fdd33d113a"
         }
       },
       "docs/tutorials/user_manual.ko.md": {
@@ -55025,8 +55025,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 65545,
-          "sha256": "dece05582c9075e75c09bc781e6afde07339a14c962b073f6400513af948c68a"
+          "size": 67489,
+          "sha256": "1911e115eadee7f532b956b41d77b1ffcfab70378708c6c435f4634f25472bed"
         }
       },
       "runtime/backends/vllm_client.py": {
@@ -55037,16 +55037,16 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 26449,
-          "sha256": "fda09d000a2014bd572d053e753020ea1126b877903b923802ac4ba262560892"
+          "size": 29885,
+          "sha256": "5383f0c31f59562f5b9f3b767edf310292b706e8e115aa6c36adaac59f0cc980"
         }
       },
       "runtime/web/static/llm_model_cards.js": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "1534aad387dd7801e4dcf4d60562a262eef9e1c2167cd7f60512af562d4d15ad",
-          "size": 3099,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 5372,
+          "sha256": "b2c5d817b6c1d9fcddd7748a997e21a5ac322822eb11ed015827e16cab3b37fc"
         }
       },
       "system/maintenance/plans/2026-10-25-local-model-catalog.md": {
@@ -55060,9 +55060,9 @@
       "runtime/tests/unit/test_llm_connections_frontend.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "74ca82e6887b67663a9282ce61eca6fd537bcb92228bcb613371746bf991b9ef",
-          "size": 19922,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 21270,
+          "sha256": "c8ea4c593251530d81cd1f4a0b46c5bb47ec3a5407609f4e32fdb0df475639a7"
         }
       },
       "runtime/backends/endpoint_routes.py": {
@@ -55965,8 +55965,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 112359,
-          "sha256": "3bb7831095a8994671a497ead283350ff67a232767de0b68df0dfd5d8e6b72c7"
+          "size": 112433,
+          "sha256": "0db6506841604a4b6c5f595a3ef85b70ff3b368226fe8c27271afdaaec172e2f"
         }
       },
       "runtime/agents/specimen/decision.py": {
@@ -55995,14 +55995,14 @@
       },
       "runtime/configs/lerobot.yaml": {
         "previous_identity": {
-          "sha256": "6ee1a2fbba61ed92d4590ca3763eca3753f46857f604d0b050101f12c3e97a6f",
+          "mode": "100644",
           "size": 5323,
-          "mode": "100644"
+          "sha256": "6ee1a2fbba61ed92d4590ca3763eca3753f46857f604d0b050101f12c3e97a6f"
         },
         "current_identity": {
-          "sha256": "c7196539b2b60346fc8afff786cd81917ef0e15b58d258c324075750f046be05",
-          "size": 8028,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 8059,
+          "sha256": "05120b38b5e291da049f13cfeb48744edf1b2a560f56729656ff51231bd6f671"
         }
       },
       "runtime/device_bridges/lerobot/bridge.py": {
@@ -56013,8 +56013,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 825193,
-          "sha256": "67e3bacac6fc5e4bb26be0e4d0051f80eabc127d6d99cc10c82dbf9ec7b9a084"
+          "size": 832422,
+          "sha256": "eaa02d412bd98958f4e8431c7f8116d8165c5587e389e014a112b9b5fcbdb539"
         }
       },
       "runtime/device_bridges/printer_fleet/bridge.py": {
@@ -56025,8 +56025,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 335458,
-          "sha256": "941f47310e1441dc306ecfbacbfe0f909f5351c0f5092b2a3f51b79c92914e01"
+          "size": 339841,
+          "sha256": "b409d52f4df67385bae18b448287605f4a02530ab46a739a614514355f79cec9"
         }
       },
       "runtime/device_bridges/printer_fleet/providers/prusa.py": {
@@ -56075,14 +56075,14 @@
       },
       "runtime/mcp_tools/lerobot_schemas.py": {
         "previous_identity": {
-          "sha256": "a7f409597637b0515729703bb7be5f9a7b227fb3f61d95255ce3be4dedacf90a",
+          "mode": "100644",
           "size": 18036,
-          "mode": "100644"
+          "sha256": "a7f409597637b0515729703bb7be5f9a7b227fb3f61d95255ce3be4dedacf90a"
         },
         "current_identity": {
-          "sha256": "c16c9f0b13e9dd11f5549a5bbfbfecc14fa3cac493874937b13877f0006ed9dc",
-          "size": 18281,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 18361,
+          "sha256": "17a194b0eb5e8bc1b892389fcecbfbf344146767dec9bf0ccf176e8c8b8c3958"
         }
       },
       "runtime/mcp_tools/mesh_quality.py": {
@@ -56321,8 +56321,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 321924,
-          "sha256": "f2073c68d3037d87ea2678e24338bcd0bc7ca3bf0074cacd16742ab02748f363"
+          "size": 338057,
+          "sha256": "1ad4f2c91a162c987d3f64f9903325035b4a7be6e37bd629f24091b9e238d668"
         }
       },
       "runtime/web/static/styles.css": {
@@ -56333,8 +56333,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 760112,
-          "sha256": "1304296f780e4ce5cbe5f39376e1cf28139f002bebe805c8bfeb1d0f6f72a80f"
+          "size": 760228,
+          "sha256": "2e1a6155d741e6a8e9394f97418a435e8fd369fa4471f94a65ecc163c1261df5"
         }
       },
       "runtime/web/static/windows_equipment_selection.js": {
@@ -56357,8 +56357,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 93293,
-          "sha256": "6fd58b27846fbc0fcd06fbcd66976d304418af15c93e5aa4a69ec9fe6fbed7e4"
+          "size": 102555,
+          "sha256": "8853cffb593bb71255cb177dc1220183dc454ef0ecaaa806958af12f1f2b773e"
         }
       },
       "runtime/agents/analysis/loading_curve.py": {
@@ -57117,8 +57117,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 33255,
-          "sha256": "4303354cee14fe264ba5eb2d61dc1747322f0600c7a397ee267c0b277af839fc"
+          "size": 33918,
+          "sha256": "8c00e05e22ea27b6d6ea29935139d39818e8207aa655cf5aafb3d2de74a9365e"
         }
       },
       "runtime/web/templates/serial.html": {
@@ -57953,8 +57953,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 24350,
-          "sha256": "35d903a781e5ad73d6144517f797a6552789f218e602b2ecad2657140e6b0606"
+          "size": 29437,
+          "sha256": "29f81661f2e4c392222fa815fcf96e316db472690784b27e625da0360fce6698"
         }
       },
       "system/agents/agent_api_connection_matrix.md": {
@@ -59485,8 +59485,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 34808,
-          "sha256": "6855146be20ea59930f547625eeaa8e068160cbe600765173fd44539f273c71a"
+          "size": 35309,
+          "sha256": "3a5e68482476eee2be1e43b5898bdf29fdd9cf459a55e62ec41f963c7b290f71"
         }
       },
       "runtime/app/control/prompts.py": {
@@ -59629,8 +59629,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 10501,
-          "sha256": "4faefe55843f96046fcdb9b9053e8380deef893f80199a6056ab1fd7b45a9996"
+          "size": 10572,
+          "sha256": "a314d3714a2d2858b6287bcd23348a0f2d86d5ea0e62936d91f1cf5e590446f0"
         }
       },
       "runtime/app/qm_analysis.py": {
@@ -59869,8 +59869,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 24453,
-          "sha256": "5c8280400b77a469c0e05ff01f15b5dbdb91b740cc0873262d400192c7c0b032"
+          "size": 25243,
+          "sha256": "94156b9f397de1238a2299900d5010ec1942fb0d4b3cdc6f388ed62a48180831"
         }
       },
       "runtime/app/setup_inputs.py": {
@@ -59985,8 +59985,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 2344,
-          "sha256": "c72449d51afeb4c53f8be4e454fa357fae5f188b355126cfe5e7dff6c1ff9ccc"
+          "size": 4913,
+          "sha256": "0bf66a5194c094b3a1504051372f509a760c431c474e408cf777631fb89e1991"
         }
       },
       "runtime/device_bridges/printer_fleet/artifact_delivery.py": {
@@ -60041,8 +60041,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 81652,
-          "sha256": "7d6efa7f609c767eba94ccf1fa99fe240799ccadcce64a78e9c069e2ca7360bf"
+          "size": 84773,
+          "sha256": "dfd1a16c7f9a0c80e9f08d304125ccaa3ba28dd64f6db137c308a0f64a86f3ed"
         }
       },
       "runtime/device_bridges/printer_fleet/providers/prusa-requirements.txt": {
@@ -60193,16 +60193,16 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 8593,
-          "sha256": "743ca2fc5cf50b2a0113bdff0d71515bd1503a3dd9db111fef618f6732b91c26"
+          "size": 8603,
+          "sha256": "c9ee8686a418563c4c78454daf3e04a0c379acab6b37ff6e9f0f15ff7b1a5683"
         }
       },
       "runtime/experiments/workcell.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 36301,
-          "sha256": "a7c1e56472c54b08fb5e51267993a11a251cc97d47273a2243ce039841a6237c"
+          "size": 38175,
+          "sha256": "2d6e84f5f5fc21713b5187b7e0c2c31ddb8de29845cc4c343db27c8d5619a38a"
         }
       },
       "runtime/graphs/compiler.py": {
@@ -60601,8 +60601,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 3036,
-          "sha256": "9ce298269298859cf2631470fd07713f788bc9efb57aba962bc4c35bab279073"
+          "size": 3224,
+          "sha256": "25a39bf2bf90bd7867ce93fa2290eab9839ee72f71df5aacdeb00e3827e7fbbd"
         }
       },
       "runtime/scripts/maintenance/migrate_private_state.py": {
@@ -61085,8 +61085,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 181851,
-          "sha256": "cefe8df42052e2f3ef62963932691691fc514a1685c038c034f81d42fa5bac43"
+          "size": 183386,
+          "sha256": "9451a182db8c8037ad8327a22e838d94d9a623a12ee65bb064e0385690a2b65b"
         }
       },
       "runtime/tests/integration/test_printer_placement_gui.py": {
@@ -61933,8 +61933,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 415548,
-          "sha256": "83ad5bee4e4656d5721a78f02a02265a63b7be1113203588bc3c7a0c0659e71b"
+          "size": 417867,
+          "sha256": "0bc2aedc1a7aff55a77d5d6d543edf894075c7d53954fb2ebbc4a18616bc2c5c"
         }
       },
       "runtime/tests/unit/test_lerobot_isaac_mirror_runtime_wrapper.py": {
@@ -62325,8 +62325,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 6353,
-          "sha256": "e2641d7a31248c555c7e4deb2a27a08c814697908a2c129601d9a7af88683229"
+          "size": 8139,
+          "sha256": "a20af2ceb2bb72009347211626f6c75b5d74fdb27d5d602f616ac47c1a194349"
         }
       },
       "runtime/tests/unit/test_printer_status_completion.py": {
@@ -62961,8 +62961,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 12717,
-          "sha256": "896489e485654b13071895ef6ce3387a337fac3a5ae03bbcc9f59f6d14a2689a"
+          "size": 12838,
+          "sha256": "8660b4f197ef9b23ad3fef65afe8e888ceee45a2133bfcfdbec52e6f85ff3540"
         }
       },
       "runtime/utils/printer_wait_timing.py": {
@@ -63105,8 +63105,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 126961,
-          "sha256": "3a84b83060b9382b88ab08b42b46195accca936bea70b2504855a4702ce700a5"
+          "size": 128242,
+          "sha256": "7a0d4d2baceb59befa00baa86db8786e14ddceac0657b09b6fa59cf6af538a82"
         }
       },
       "runtime/web/static/research_setups.css": {
@@ -63972,9 +63972,9 @@
       "runtime/device_bridges/lerobot/providers/rebot/.gitignore": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "3907de6785af70cfc19be166e0f35e4d07f32be1aee81f58ea36b66d88510358",
-          "size": 215116,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 215064,
+          "sha256": "cf076a1c9ceddcee2dd670eb474c68b24e190a8093fd9b92b413de4ff1dcd345"
         }
       },
       "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_d555_preview.py": {
@@ -63988,33 +63988,33 @@
       "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_printer_graspnet.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "797aba35be0c07f7e1cedc879d8a3a04c7e4aa6fe25e0b3ba623e6e74b6ee176",
-          "size": 18694,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 19341,
+          "sha256": "1dc4f9f6e63f9aef320343d0cc462fcf4e84028b3f507cdb830b553560baffa0"
         }
       },
       "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/d555_specimen_tracker.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "9eb5f09d3510fabe48b9d5634ed458752c74c21712e28eb63758e0daabcd9712",
-          "size": 20914,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 21495,
+          "sha256": "e95df1c40b344848e5b023dbdf6873a35e8de511b2c2c7e75a1670e4ad4098f8"
         }
       },
       "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/printer_graspnet.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "2a6e6fcdf3a8fabbcbc190cfba8fd0eb0b913ffd4595e68d081bfd9ed55d4238",
-          "size": 23978,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 25311,
+          "sha256": "c76d03ecba8a3c2f67a71788637509c136f29db7f55e675004eeac56913368b2"
         }
       },
       "runtime/device_bridges/lerobot/providers/rebot/workcell/README.md": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "94209e3908c64f6c678bf124e732c199f8202a80cc3a9aff5c05ce7f0727ebb8",
-          "size": 20179,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 21359,
+          "sha256": "0fc7baa29343294d94e46c68dc22e1a72b41271a3d0aa80f13e12651eed4d39d"
         }
       },
       "runtime/device_bridges/lerobot/providers/rebot/workcell/assets/hud_data.js": {
@@ -64068,9 +64068,9 @@
       "runtime/device_bridges/lerobot/providers/rebot/workcell/build.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "77882ad730539b17c561f104a267ced5064f6ded4b3daae80f320b7d94df20af",
-          "size": 11229,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 11670,
+          "sha256": "0ccc776f243c62b467c60af777c6b02dcd33f0293c10cd24564bc3c04aabab19"
         }
       },
       "runtime/device_bridges/lerobot/providers/rebot/workcell/build_display.py": {
@@ -64092,9 +64092,9 @@
       "runtime/device_bridges/lerobot/providers/rebot/workcell/index.html": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "ad35a1accedf1a463fe84e69fb3846cf2c90b37c6008346f8a737bf7a04dcade",
-          "size": 8032,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 8059,
+          "sha256": "1cf6ef889857dcbbbba0c371b9f9c177475b38f8b1b8f5e440a26d94746d20ec"
         }
       },
       "runtime/device_bridges/lerobot/providers/rebot/workcell/live_view.js": {
@@ -64124,17 +64124,17 @@
       "runtime/device_bridges/lerobot/providers/rebot/workcell/viewer.js": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "27db99348d574e7e36f5cae17da813496a1df6cc244cd37ea55cebdac0a6b59f",
-          "size": 27098,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 27595,
+          "sha256": "e23736cf53cf97eecdcf9dfd36c7ccba6d325ce185272294612fb9c4a1dbd25e"
         }
       },
       "runtime/device_bridges/lerobot/workcell_alignment.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "1262bee210e32d133af95403cbcdafbcdf1b98a73d1b047d7eee8f31da0fffb2",
-          "size": 7289,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 10487,
+          "sha256": "7d64c7ac7351c7f7992a01d463632d958f2d406585df6fddc47d396b4aac369f"
         }
       },
       "runtime/device_bridges/printer_fleet/predictive_slice.py": {
@@ -64472,9 +64472,9 @@
       "runtime/tests/integration/test_workcell_alignment_api.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "8c79aa103b0c4bfea15b18e18b24b0dde2e79762b073967f749f5c33fa02be11",
-          "size": 6830,
-          "mode": "100644"
+          "mode": "100644",
+          "size": 7738,
+          "sha256": "157d40f0b21202b93906496a36c8e458a271438f2d5be6d45ee58d7140a6d98f"
         }
       },
       "runtime/tests/js/agent_evaluation.test.cjs": {
@@ -65651,6 +65651,2458 @@
           "sha256": "88f996c6a1cac272bcd2e4902c4b1133aaa1c3e81fb8e655d1f9e9dc1598bea8",
           "size": 38282,
           "mode": "100644"
+        }
+      },
+      "runtime/app/lerobot_requests.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 11425,
+          "sha256": "33a61d46e466640f2ce7352c7f130af7c741e57c00ac9484332179550f54613c"
+        }
+      },
+      "runtime/app/routes/inference.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 9699,
+          "sha256": "ee027cbc1ff5d524f3df74ca8f0864365b230fad41594404e74cd1d6b5ec7790"
+        }
+      },
+      "runtime/app/routes/lerobot.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 19375,
+          "sha256": "9f01f07719c149c04ecf5ecebe36ecd136870040250bff2b43f7afb02bbbee07"
+        }
+      },
+      "runtime/app/routes/manipulation.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7466,
+          "sha256": "2254ddd9efb5ef9037c3ce85e0d353e754697b16ee3023ee3b7521074d7d2ac2"
+        }
+      },
+      "runtime/app/routes/printer_readiness.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 27703,
+          "sha256": "ac212cbd9730a2737d1773917e83efac1228924b7638a6501667d8a83e71a812"
+        }
+      },
+      "runtime/app/routes/robot_access.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 9650,
+          "sha256": "fe04ef0e1daa884f9c3614e10a9aebabd10ca23c76cb47c304be2b443fa85960"
+        }
+      },
+      "runtime/backends/docker_vllm.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6241,
+          "sha256": "869e04d53dc0a1b04cc26fd11a1b870e195321f5dd9b012ba8900de7d98b1116"
+        }
+      },
+      "runtime/device_bridges/lerobot/manipulation_api.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 8266,
+          "sha256": "8a05d284abb1ef3d757690b045b9ec3fbf27875eebaab8df80eae054c7d6706c"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/README.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5813,
+          "sha256": "31fc6da611392cf19ac493c930f13d0cc7ab45b12a0561ceec03fe26c246d2dc"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/provider.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 34885,
+          "sha256": "b971f765a1ddad96268a449086a4f4b90152ba18fc52bc35a271d091c21cd92c"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/examples/record-utm-z-left.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 11773,
+          "sha256": "bd1352172f4cee62af73dbec3429399e2353ee6a3d43740b5524954dc7df304a"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/examples/record-utm-z-right.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 11789,
+          "sha256": "770054ebd02a11352b331c941bfe7a93e40a901e26c4b4819a8c6e8a230bd223"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/examples/reset-utm-left.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7776,
+          "sha256": "87331ab7cb144b416be5ebf23dffc96ad9d9740ad973d0c578393c6034859251"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/examples/reset-utm-right.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7790,
+          "sha256": "d1416e0457ae9575a0b9fa8a8ae304e5f407f434bddba2bb8d36c0c29d55a110"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/auto_reset.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 30195,
+          "sha256": "34c8072d51c0631d462cb188d4b4b7a4edc1cc1f0787115158dd0f410379186e"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/cli.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 13953,
+          "sha256": "93b670000e82fcef4d160cec4f80c98e3d6b60d4e53cb9ec31f62649509ecb0e"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/contact.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6331,
+          "sha256": "208bd9fb7149bb98b63ebe1e96c555e89eb4bb8e0f7b6e47ba6647ea90266355"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/contact_examples.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2993,
+          "sha256": "3ccff6bb6ded4989b03ee801edc3c677783860b7365d3da83b93e67f92c3b63e"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/execution_recovery.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7861,
+          "sha256": "24c8cba8e4e748c0838cde0a72b9c7df095fa228ca267f731cda071d9de47092"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/model.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 27423,
+          "sha256": "54948477beb3c9ff03ce9a91fd51a0a96f79097ccfc350fee80a6d1a2f10ad6c"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/mtc_spec.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 13622,
+          "sha256": "543940a0ca7ed67d09a2dc20485c4a6be52a828bc00db0e1a39e043765fefb72"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/native_hints.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2398,
+          "sha256": "59a6189e34e39f0c653f3e4ece02d4702bbaf5a0f927a19ab49cdbdc8d3fd07a"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/ros_runtime.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 64415,
+          "sha256": "d66bb249bdb32facd990be8c195d4c55d8ab48b8bd424b2cb0633fd2b3d5ea94"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/runs.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 19460,
+          "sha256": "da99ec125c27d6bd2a7d1e7d8e51dc7017eb8a14236235fc5b724273f269d5f0"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/server.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 31052,
+          "sha256": "9bf45ee42cf352030720967036ebbed369fe0d9710bf98c37479d23973acec94"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/skill_api.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2603,
+          "sha256": "bfdc263818521f4010d2355a0de4c4341a9d96f94ac988493b8c3b548a278e05"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/store.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 9318,
+          "sha256": "306141c54b0a291ceb5cfde579f8c5c4f87c069b4a1d3973e3d875cde9493382"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/table_regrasp_examples.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 3014,
+          "sha256": "3ef9dbb54b38ed3e9771e40da1a6272ead4a9491b3501d3ebaef4b6ae11cc2bd"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/target_gateway.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 15100,
+          "sha256": "e8a3fb5fd87842c787bed193d24969b832f0874803e8d6740f15ba05398f3621"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/task_calls.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4231,
+          "sha256": "0e15d1bcf66784b21395b8f55d55d3b45f907e9c3515176a8d7413e163f53315"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/vla.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6698,
+          "sha256": "81e2f9da0c313b933e2e6994c5c16c6c8747ecaf1c5a27871af082f71e226cc4"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/tests/test_auto_reset.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 18169,
+          "sha256": "ed09516dd2080182efd7941f5d39ff16ba975ac1fbf3460e108abae9eeee3513"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/tests/test_call_task.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5650,
+          "sha256": "3cccdaa1990956a9cfbefae3b9f56a524045bc9d5009f2e2603cd71fba964a54"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/tests/test_recovery_ros.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 22211,
+          "sha256": "3c6bebbbc929556cbd0109c0dec4a76505588d4dff0435dd1703ce7b6a0e6f9a"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/tests/test_runs.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 12510,
+          "sha256": "3897421f1f26b0f5450f38d15a77a78eba06472db310d2b8c968dc092f466aed"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/tests/test_server.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 11200,
+          "sha256": "1c75e7834b86758f0e0a90f85c666aaaeb1907779fc213cf214696ee2f5502da"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/tests/test_skill_api.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1610,
+          "sha256": "e042e85f39beed1509bcdc3e4aaa27383eb37d337874d28a04af44a40cf66bf9"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/tests/test_table_regrasp.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2172,
+          "sha256": "37f3a38f68fb0dab93303df8cafa737948995af44e36290897489d15ebd9a143"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/tests/test_task_lifecycle.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 12184,
+          "sha256": "bff9f70e1d6a4d54d54ef1eaf1a640ffb7d627596171416f33f539e65528cc81"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/tests/test_vla.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4655,
+          "sha256": "435f55a0d7edd3e44460b78df2d3350924ee8b04fa4be9ae7938281beb1c4395"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/README.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 9228,
+          "sha256": "64c8a13241680371190982afe01dedc6ce6821a2ce5ef772bbb1b35f3b76c557"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/App.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 35628,
+          "sha256": "8ce12c5169eb7ad0c372191ec84cca8b77ac6729a4064cd83a3d0084c7e0067b"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/__tests__/ApiBase.test.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1701,
+          "sha256": "1993daa8385572cc2b5aeca81ce1aa9272d6abf00309776f7948ee05ef3bc3d9"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/__tests__/BridgeSkills.test.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 14170,
+          "sha256": "5bf7b612c43402e3026b1fe87804a3510df1e0f91062b565c8161178944b6da7"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/__tests__/CommonTaskSystem.test.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 17659,
+          "sha256": "0dfa47b1b44e334ab5ecacfb64fbeb08d572937f300bc0ecbf73503e3f171dde"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/__tests__/ContactFields.test.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7567,
+          "sha256": "e6de92059979ad4a2e1ebb4a68d618e402eddcaa49c88f96668f2b67d898a078"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/__tests__/MtcEditing.test.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 11537,
+          "sha256": "b1b4c78ad308339b9be8d51fe05190b26d6f82033558a83231119414787a58a6"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/__tests__/MtcNodeLibrary.test.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6831,
+          "sha256": "a39949cf7de95e42df0aa7677b1404d3eb65b54e78185174a99dbf45eec14ef4"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/__tests__/MtcRunMode.test.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2830,
+          "sha256": "12df47b60707a867594d404cb7ae744a087e1cc7d00cb02965bce31f99b58820"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/__tests__/NodeInstructions.test.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1744,
+          "sha256": "27c2d171f0e602f78d51c31e41e15080a4369238b8fef5c113b4bbdec1adb7e1"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/__tests__/PhysicalSkills.test.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5293,
+          "sha256": "f6cfcde02da2833b688da987d1b8a871d70edb30b712c5ceb1b26a1c459bc8e5"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/__tests__/ProjectTasks.test.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2145,
+          "sha256": "06e7f5a3e963aa0e155b30c131c03b3ca266ad223754eb8624e3ddb535d426f5"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/__tests__/TaskNodes.test.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5304,
+          "sha256": "cf1478807c21623d08817cd7cf57662e3013c88658807ada401ae4d7a317be07"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/__tests__/VlaFields.test.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 3177,
+          "sha256": "6f0033ad7a90516861cb2d185edf191c65fab767fadbb384f7141dc62128927d"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/__tests__/WeighTransfer.test.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 10462,
+          "sha256": "5701f25e33a764eee0995a3575ff4b8bb020fb5b15d719c69115f8350e83b44f"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/__tests__/skillInstructions.test.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1128,
+          "sha256": "cca5a8795c54b564296e0fcbf823240c6e07fc9085e1a6df51211e20d1ce9815"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/api.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6011,
+          "sha256": "633888690405cdb4e86448574243265c93ce9d16129e82e3c4f6e0e46178a695"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/bridgeSkills.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 11858,
+          "sha256": "7c6805bd7ead74c2f8112e4ce95cd32e4643f79155d8d40c36c1c35f3eb9e237"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/AddTaskRow.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2937,
+          "sha256": "ddde228aeb6c7319a898d6f1ea726470e4ebf19c17cae909d8ffe849bf11ade1"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/AutoReset.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5219,
+          "sha256": "7cc38b7092debcfce976cfe688ae8e3b0ff5d6182ede26c3b31b9778ff30013b"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/CanvasControls.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1688,
+          "sha256": "e1427036be12c2ba1c0d4d2b350458b0fb8adee60b0afc0983db5af6aedca7a9"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/ContactFields.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 10454,
+          "sha256": "415bb1005e0c31723a9920667ec3f7ba09168104e8cf2b284c2ab30555da25d7"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/ExecutionDock.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5091,
+          "sha256": "4cf7b2ae8d63aae3c50f37121840d210d2de81c93d17df5fc76b4e9239f3c38d"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/Inspector.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 22820,
+          "sha256": "bf3fabbdc0484399569da8ac535d71e568b46db8e1986258c0344ee56319ffc1"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/Library.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6804,
+          "sha256": "0949b3594b5bddc8270faee8503a541ec468377864c69934d7d413c6b7c69cfa"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/MtcInspector.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 14437,
+          "sha256": "d32b120fd8e45deaa93a6e703f743d6978fdec002db1aa7f54faa256dec33f00"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/MtcTaskCanvas.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 12076,
+          "sha256": "012f72eca567ed504a8759d0c2308f7c57c489b1f55c466e312415eb63844002"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/NodeIcon.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 966,
+          "sha256": "ea850eca6ef333301b0a91aca7bb3dd4529a68ec68008547e45bcb0b744c258a"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/NodeInstructions.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2219,
+          "sha256": "d4d4657038c48dfda511d52e0d9bf5da8e76e9b30eb928ef2d8da90934342895"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/PhysicalSkills.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 26418,
+          "sha256": "651c7a67e5dfb8a31f71e17a5227bfb7f4a93d33803bead619ac7972c931ab1f"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/ProjectDialog.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4383,
+          "sha256": "13cf7c5d107974ba5bd3f0c10b1d94d7ad05dda89a9bbd2d2f654f0a92169b1a"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/ProjectTasks.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 8628,
+          "sha256": "44a0fa2196721b4b2c517d261de1187f3069b646cbd10fc2a6da1fe939c45d85"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/SelectionTools.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 3891,
+          "sha256": "53f61f6961365b7fe16dbf273e522fd9fa94926b980b4df9a8959f8b982f8507"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/TaskCard.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2485,
+          "sha256": "a14049e8f2fa63dc1aaa0818cbf773a635ce9445aec49d823b69ee7266350e11"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/TaskFlowCanvas.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 13132,
+          "sha256": "94f3b533594988dd14432036ffa0bceee0b4ffc388122f1a060036e0443fd530"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/TreeCanvas.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 12531,
+          "sha256": "91bda64bc5d90113720088c41181a781c2bee636845e72b65c01dbf2f9e3bd29"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/VlaFields.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4809,
+          "sha256": "21152f49ac11a7e53f9886e369af34f0145b34bd59eb2a2ee9e8908c5ae9f44e"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/physicalSkills.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7112,
+          "sha256": "b1629d52a978bb864118a58f7be9b6671fdabb5a22bf025af077d18f9d37bf47"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/projects.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 3310,
+          "sha256": "9173f96674d1685d69f4c832aa48c20054dbfbe6c617091ccf9d07992f3f6d58"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/taskFlow.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4214,
+          "sha256": "16c21592c5c5edf97a0af7f0fb358fd2560d0e23f1a1b9ac7e3da72dda7a2a61"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/editor.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 8905,
+          "sha256": "3e178137cebf7d5675048f9cb25388ea4d453ef634711292c6f8cbc49d203530"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/editorPresentation.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1270,
+          "sha256": "05671e43b75bca6f925ce9eee1207e4916eba9f491654bd567a012bac463af53"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/legacyLabels.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5416,
+          "sha256": "07bd4a88df7430397387f85228e2b4248178185159aa99c27e47815b9575b65f"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/locale.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 77822,
+          "sha256": "0cd7124a9067e1da706c0b3b38176579b0266ab2ffc1a3e9143ec538adc45373"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/model.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 20779,
+          "sha256": "785e437dd4815062dcf24c55bd8f779a242fb6b359404a7498fc08a0fd884cc8"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/mtcGraph.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7132,
+          "sha256": "e6d2c735ebbbdbf8d51969b160866e05fb6675d0d39c4501cf78f7dbdf8badff"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/mtcSpec.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 13807,
+          "sha256": "4b269092852eaa38908de9f6a89937af158adf32555acee44f417bba23f14331"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/nodeLibrary.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2147,
+          "sha256": "803f3280dd28888eb43f9e07c79aae44910f1399f6a75528f14ae0069d8f8832"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/skillInstructions.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1682,
+          "sha256": "2d512e332a72f6a933b994b2b781dcf4b7f09ea37cc63f7a95a2725eb85e1e4a"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/taskNodes.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4042,
+          "sha256": "6b48ee121b39b0b682ede90a373adb516030c6a8d16b715a42aec84956d70f3d"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/transferEditor.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6025,
+          "sha256": "fc4d876590b037ed2074e175e0a53386ff9d48f131f076b97ca3ad38a9904c17"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/useConsole.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 18338,
+          "sha256": "e106382f77d874942efae978964e2c0431ae8cc427531d66e002c4f22f36e56f"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/useTransferGraph.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4134,
+          "sha256": "4755ad143344e682961b04d46a053e4c8c703b734e3d927564f922fa65e87722"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/vite.config.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 550,
+          "sha256": "95cc492fc0e93bb365cbbee2baaa47958d9ebdd83878b1ac39b97a1d5fd773fe"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/docs/contact-motion.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7789,
+          "sha256": "09baab10f76726592cd6343e9725bc9e3ad4c8dc0f7a0093048382afee1908e6"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/docs/motion-episode-seeds.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 3236,
+          "sha256": "6aaae476e9c55157d5301ecfd73f1c540043ffb59d7782dd59060c1ba8bd59e6"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/docs/motion-episodes.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 28613,
+          "sha256": "8c838cc515c04c47865461618be6df0afecbf5712932b6e181ea9a68dcc25eb8"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/docs/planning-commands.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 80539,
+          "sha256": "932cbb2a0fdeb0951dc2233e0d2cacab787dbec6f72a2e2d5cf294e810cd3251"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/docs/task-system-contract.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7469,
+          "sha256": "499f119044754fb8fb63471df23b35c08e133acf0a24d3e9776f360d4fa782f8"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/docs/utm-placement-teaching-compatibility-20261209.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4622,
+          "sha256": "20935c5ece0b85b8d1fdc60ed599f201822f6b3e8f036e12eaa4e455bfd125a4"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/docs/vla-node.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4541,
+          "sha256": "511361d951e74982e7bdaee8fa030da448fe5cb3a9f84cb1e23d3e0ac44d943b"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/integrations/isaac_sim/scene_contract.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 3368,
+          "sha256": "43a2689c36cdfa3cb7098e726823b35869ab72fbc603a216396e2118c8313431"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/CMakeLists.txt": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 9393,
+          "sha256": "daffedd427837a3e48286eb56ab59ffdf0f1bf3238883225732e1132c1ad44b2"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/include/rebot_bt_console/curobo_candidates.hpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 8257,
+          "sha256": "0299b2addc30a7095640f31c95cd3ba13aa6c3bb9cf21e4ab8057088316cf473"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/include/rebot_bt_console/motion.hpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7445,
+          "sha256": "e9adc69e0e1653511cc09fc70bcfd2cd3fb86002e089ac4edd324a343db08bc5"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/include/rebot_bt_console/owner_health.hpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 3420,
+          "sha256": "d869c4a515d542f0936c6aca684948f8da84fd34b801bc03a28c8f442a07a345"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/include/rebot_bt_console/pick_worker_request.hpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1367,
+          "sha256": "5d1e794f281292ef19cdefc3e4be6c4ba771045da7a2fea6f2e0198c6a3c38c4"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/include/rebot_bt_console/table_regrasp.hpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 3468,
+          "sha256": "ef9dff8039933d4a6e2186105d36c24682e3ec8b0196119c19689e9755d4f6f3"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/include/rebot_bt_console/tray_release.hpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2481,
+          "sha256": "52d574cb7466cdd8f1a4b10519137425b88de8d6d71a50e48f3cceeb6cf4ce9a"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/include/rebot_bt_console/validation.hpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 14446,
+          "sha256": "d82d6ae0e36d08f16bef20e308f184333b0c7f1135bd83810ca9eac0bb5682de"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/include/rebot_bt_console/vla_leaf.hpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 3497,
+          "sha256": "c79a615eb9c94f811a031ba9c430947d02c174840b754486104f644f4b0cb572"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/src/graspnet_pick_plan.cpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 127919,
+          "sha256": "94188238729896315b313426f84b5d905e507e6a982c90222d05d9e689db592f"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/src/motion.cpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 66165,
+          "sha256": "0b244084c46f1cc0735166e1ab95de7858c13a7cf7e87a9a6abc641066d7d472"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/src/mtc_task.cpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 42367,
+          "sha256": "55b4700556d8445566160c512f7f715fb9a24cf0b60b8db4b9567a896b945afe"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/src/server.cpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 26369,
+          "sha256": "a6e308e667619f4291b44548414beca1f29be79fed521dd84591ff01225a5c86"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/test/owner_health_test.cpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2996,
+          "sha256": "d82a2fe38b8d4b79a31386212c29b10a0eb0fdfc2abee6aa6844caf8608cff06"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/test/pick_worker_request_test.cpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2277,
+          "sha256": "0ddebecbc7ade37458a23ba2241f1fbda1cc100ac3ac452309b2905ce2c4288b"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/test/table_regrasp_test.cpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2773,
+          "sha256": "856abda204c10199645dc6dcf1c6a40d4510e4ef9d6c6a4e6776022e9e0a8a73"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/test/tray_release_test.cpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5845,
+          "sha256": "1c78bdc6be1114ac5d76de3ea14c29316bf7f4177aa37b11a0790babec310c85"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_bt_console/test/validation_test.cpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 19999,
+          "sha256": "c6b9dd15a27e5766b015fa3c03f681b5660df6b61c8e02c9d5c38a08013b7dc8"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_rviz_controls/src/motor_controls.cpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 10476,
+          "sha256": "3d16dddb6c062bb97ac378a6a6cc429346cbc0b28de21a9b9afffa5c0687c5c4"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_rviz_controls/src/motor_controls.hpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2065,
+          "sha256": "c4fa46b566695a4c8bdf297b067aa33029a53e2891628ed2c7fb835385bcd24e"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_rviz_controls/src/teaching_trajectory.cpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 15531,
+          "sha256": "912da72543c89c778e7b070e6275bb2c999baabc5f94dce94a63c10c22593a98"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_rviz_controls/test/check_home_panel.cpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 23517,
+          "sha256": "664ca22ded84668f9d0fd40fb2134a6054a961035218438e1779f179c336bf35"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_rviz_controls/test/check_teaching_trajectory.cpp": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 15415,
+          "sha256": "25eee4b6081b925fdf5395ed5d966045814e26e40a4eb4840fc910c3115d48d4"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/desk_clearance.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1843,
+          "sha256": "7731b4fedc7c57a0356a07853793367e5059ab686a55a38c529c3e809413a3de"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/gravity_feedforward.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1429,
+          "sha256": "26910c653a0ac75c6991cd251740979679b1e4215a4381c739672d26508ee51e"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/gravity_model.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1768,
+          "sha256": "c559c23cb7371a4dd92972ae8874af8aa9fa0e3ccdbb2b123730499921f9a7b0"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/gripper_reconnect.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5953,
+          "sha256": "7af6f21ac22f103cb3595391bf097afcda0c3e05af6e30f06f6acb26cbd2c178"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/gripper_turn_reference.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5178,
+          "sha256": "83359db8a1a97b82382ed58fcf937c61d70367acefecedc35fc9623973e1c9e0"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/hardware_observation.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6139,
+          "sha256": "ae7f227241d71d450095dafee9f6cc92b83fb91cc4f4c3a686a5f41f9260b0e7"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/link_recovery.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 38604,
+          "sha256": "79cac4f37032d5717bb94bcc14cc9f5aeae7793b4038449868ddfea5242a8eb4"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/media_record.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 11510,
+          "sha256": "19947fe435014e4301382eed7d43bb1602110b152ed0889f78b19acdca6ffcb4"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/planning_execution.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2120,
+          "sha256": "08080875d2e32714e5a045bbe4fbdb778a81bfa31e8840ac8a232a2ebda8cdf7"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/process_telemetry.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2636,
+          "sha256": "8312675f53bd3c940d0b960969d8f115b79b069160f624d24225d30f0616a793"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/rs_status.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 9361,
+          "sha256": "bc4701aeae2538a02ff781dfcbead36002e79ccd92bfcabcfe32c9b9acd226c6"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/skill_camera.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4439,
+          "sha256": "9237b5a52487860d8340fb4b8250e6e4a17467f9f9cba701100e6c32ecb299d1"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/skill_nodes.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4243,
+          "sha256": "8598d1432493f213846947659073af595a74d440f5ba12a2e24bb9ddcc5086f6"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/skill_record.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 20086,
+          "sha256": "e3bafb2faf3ac2a9f5ca23d140a89289c28cad7fc4a275e9410b3f10b065bc0b"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/skill_segments.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 14139,
+          "sha256": "45d7c5a211930391f311712de978cfd18c64fe4ca8d173b389339eb9e2252f5c"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/skill_specimen.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 3560,
+          "sha256": "2d7c1d3d349c5ba934e2f278814f40a092d85d69a10a4fc9e7aebd72e377d8d4"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/teleop_gripper.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2358,
+          "sha256": "91ffc22a728476d72194a50a6f8d14d0197b1c45f8bb610a4d91eb5d2caf652c"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/teleop_ports.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1239,
+          "sha256": "ff63c86ddffd7845d4f09e5a26c38c79dff0e6aff0e0bbca1d105943396b0924"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/rebot_vr_mock/teleop_reset.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4457,
+          "sha256": "6f9468ad2594f0f6d772cc4ee3d135929a1847509554f40edf1527790a528646"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_candidate_search.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 13471,
+          "sha256": "5848a3332a3d8579f176099935da5a4d220a08811ac41c7ff672843b7d405ef1"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_connected_pick.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6575,
+          "sha256": "531bd3ad37ca526c07eeb3d78424ea8fba21b2d9f91d4c0c6a1810c0aaec9bc9"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_contact_control.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 26933,
+          "sha256": "32e9ec22c3caa67a12a5eeebcef51c8048cbb317aab84eb3ac354c0af89eacf4"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_contact_feedback.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5564,
+          "sha256": "de1d80ff4ebc5699f00e774283e07f2029dde6f2e5213763bc08c504f4c47355"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_d555_search_surfaces.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 8366,
+          "sha256": "fe1d81f49d51834006de1bdda5b0fc78c2fc5927bbd072dd9aeaf4761f1e882a"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_desk_clearance.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1357,
+          "sha256": "09169b291f4f91ff8bfae95d4d9ba01b780f1a4cfa531ccb2368b7c25ecc2d0b"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_error_recovery_workflow.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 3008,
+          "sha256": "4ca35ec058338531e78f233cbc267ab14b5ba39681390b57410df4a5c6ffe729"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_grasp_camera.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2480,
+          "sha256": "8601a64677cc9782f66ed0700eac7ab93add0807c985182e7e45fa2330cf84e8"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_grasp_camera_recovery.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2811,
+          "sha256": "b39167813985f0e94844186ed5e33c423be39fd6d006882cbbfaedd0a0a7b192"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_gravity_sink.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 12065,
+          "sha256": "a697d3ebebb2973f49ccc6fc933ff6d3aa75c8cf7cfc18560c46f3aa63d17a33"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_gripper_reconnect.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 9970,
+          "sha256": "e0bb9bfb544bdd10f496d7dd8612c06ab131acf7fb5428260d7f9a1bdabec9c0"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_gripper_turn_reference.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 11812,
+          "sha256": "2b9973f0f2c8cd11287ef9601579dc9bf2483d24ddfd716c489e4d72d5c4f16f"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_held_route_bridge.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 17511,
+          "sha256": "b3c22e086d16e3254a11d7a7a72dc2749d7b27ed40814180b4e5686f7687962a"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_idle_planning_gap.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 12544,
+          "sha256": "3f931b345956fd3be8623a4f3c3df7d7d408e4ea8acc50d82ca3bd705f5995c4"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_media_record.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7590,
+          "sha256": "d2faa1e407e66e6364ceaf1426d5e00bde3a41071a48222a81595c13860e1b93"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_motor_recovery_owner.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 12368,
+          "sha256": "4175ecbff4dee34eb06f806a6944d0782765fdc5f39ead7fe6b6e7e15d564576"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_mtc_scale_entry.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5832,
+          "sha256": "eaf2cfe4092bf156023d3775f1b5b7e57b21edaabfae5798d6df78ced86d57e0"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_mtc_transfer.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 58111,
+          "sha256": "5ad77af240edff8e00dd4ac75683e14ec7ee8f2468e6786165fe3db106973d37"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_mtc_weigh_runtime.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 39136,
+          "sha256": "326e0cd0c22995383da5175f49abae776dfeec078636210fc149386c2600844a"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_physical_skills.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 15213,
+          "sha256": "c043bf23c9fb9938b87ee3d8b9c02d465305b99287343082eab8f0f73c2a1db5"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_pick_acceleration.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 9231,
+          "sha256": "7650c7b9963b9d55cd62661e5a58675aee51a138f7fa0b3ce4442d8cab4c83fb"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_pick_service_timeout.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4569,
+          "sha256": "19fcc3caa7ed2cf836063a6af1fa6502da3be0bcccd9000395ea3b71de4c5a7b"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_pick_side.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 10717,
+          "sha256": "5319f3434f994a41568864feccdddb036731a94477594e00910d1547fd24788e"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_planning_cli.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 25161,
+          "sha256": "96ab9f1fe65e871887ee2effc59eeb70377d310739855ea38f38694bb78582cc"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_planning_feedback_restart.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6276,
+          "sha256": "d2afbeb55166600db93ca924dfa756037e425de55ded492cf28b8b65a775f1f1"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_platen_return_preflight.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 31546,
+          "sha256": "4ff9bc639f0311954e11843ffdb7d911b3453159059fbfd53ffe02d9f2de694d"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_platen_rgbd_agreement.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 27196,
+          "sha256": "9aaeef39219619f43696d7ad94163408e6a3ab718536b6f5bf886e4e139ccd16"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_printer_contact_frame.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4181,
+          "sha256": "da8f9c5df6bb5c0da7343076fb08c685768367f8762d7299e99c08b5c184c933"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_printer_pick_capture.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6958,
+          "sha256": "75c7030f3ee4e20d45e25802887c072e6edd5964e13509926155200ee018d240"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_printer_placement_order.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 8050,
+          "sha256": "12b99321ac37eafd4b32a5acb420fbaede39113558747de7b1f50a782b92897c"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_printer_reset_alignment.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4034,
+          "sha256": "ff7ec30d0aaa06576ea1dbf6dfd196ab8275cc3b8058c3b3d4a84a2142b8c8d3"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_reset_bed_sampling.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5626,
+          "sha256": "0230ca189e7017d4a508d0a55aca03ee389dc5151655a633cb2ce98e67450aef"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_rs_status.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 9980,
+          "sha256": "c63c0e9435e52812e7f0a814f9760ccc994c733cf472e4c6620183242ffe222c"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_scale_transfer_geometry.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 13823,
+          "sha256": "b4212afbd18f1c4c26b5f219ba827d9849b50e6a4510d54100bb842b5040f976"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_scene_bridge_lightweight.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 3543,
+          "sha256": "b6a1739c48290e9d3a8e78cbef5007e6e20742ad7d05a376a0670d072986b385"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_side_reset.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7703,
+          "sha256": "e9251dff9d7da42e9e1c9d56de8be2ee8db2518faae545b3cdb2a1d609dae4b4"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_skill_nodes.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 11436,
+          "sha256": "5d32727e1a0a3d9697721ce5fb4acf183fec4b3fa2a1aff1b220bb5fd77b634a"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_specimen_face_grasp.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 15163,
+          "sha256": "846d9d5de2f97ba8420703321d146d9cf794f5469df097d961c72410c244e57e"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_specimen_reset.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7322,
+          "sha256": "478e2a2db5156360940b92062401e751fe7168757367da8cf9767a28b002a2d6"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_table_regrasp_geometry.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 8078,
+          "sha256": "1c922d3895b5c0f16458de18c80f66fd190f9e859126e9e341912b282a266cab"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_teleop_gripper.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1657,
+          "sha256": "0ef69362114f163123e2c6ad6f05bcf742cdd9dc07ba360a5f99cb2714b8280d"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_teleop_ports.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1828,
+          "sha256": "65059da89687349ac2c8206a5808de8f7be338697a9f24fee64dca67b43c6786"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_teleop_reset.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2269,
+          "sha256": "2b3d0df21f47fd652d44fccfc88aa6a0eb0d6fad6ee6c9c2b6069d58e3134ffa"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/ax4lab_scene_bridge.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 15602,
+          "sha256": "64d69a2165f197ff576e1d0fd0da98866ab00b5b9106273d4ae3255fd9d8c4b6"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/bed_sampling.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4185,
+          "sha256": "3f579c0833c9f0157e5375fe60753ac74706c819814fbeb0bea6e734f9638b10"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/connected_pick.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4087,
+          "sha256": "ba95108c0154b0da0314d79e90875c9b06800d6f6f8215b571947eed09ee6084"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/contact_geometry.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 14470,
+          "sha256": "b0e8146fb8920089f37dc583c97693ab8b82a84ebeb3e9bba77d435424082c83"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/contact_preparation.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4506,
+          "sha256": "6a1fe93dae4e3e38aea4f2585b13ce1d7d7ea02a6100881a483e0aac7dd5b71d"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/curobo_worker.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 15632,
+          "sha256": "70a32ea71d375cf585b048de82b1149f4b653bc3ed60c26afb3c491815563dcc"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/error_recovery.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 16145,
+          "sha256": "3735377e5c5c9250b438d17ddda1933ce266726c2e409c62366ce7f5c8cb56c2"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/error_recovery_workflow.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1433,
+          "sha256": "51f27bc0e41c5871f473d4cb36c9b8c697c30530ba5456eed3ca3ad0cb952fa9"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/feedback_cpus.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1307,
+          "sha256": "0281d8e11d573fc28fba3385f417b46e07a2b4a9a93ebcca2cfced76ff995595"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/force_control.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 30401,
+          "sha256": "d7769791f724ebe25895931d96420e2899d2fcc7728c3a75b8a0f7602f5fa340"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/grasp_cameras.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7948,
+          "sha256": "f13513343d05882a9525d0b4da81170ff8b3234c1a92d5f7e351ac34e9f5e786"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/grasp_capture.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 12069,
+          "sha256": "d668e6b6801e685134bc7609dd05cec1838305a8f0053ae52bd01bae77e6eabb"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/grasp_lifecycle.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 10232,
+          "sha256": "d69be2eb8658c89f5eaa086e7143cb4beb2deb5f659cb24b14af149d55b427a2"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/grasp_pick.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 56591,
+          "sha256": "d6d5e663026b271ce4b22e8c1de0ae0a05028f91e71aae634e46383ecf2ea1b2"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/grasp_place.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 10804,
+          "sha256": "62687a977709091a77498e95b705ad1f9527b526de4d666b6e113d42654f73bc"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/grasp_search.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 100677,
+          "sha256": "8ea742214f330ba01a00062f9d97221447071222002b9e68c288f75499337350"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/grasp_search_cli.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100755",
+          "size": 27203,
+          "sha256": "6cbcd0c4b3fbdb38ff47bdad22f4076f82c3e2209e12303d0a241bf0c0763a88"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/grasp_search_surfaces.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 12328,
+          "sha256": "6de2d9a9e391e0cb40ae0b6f4301172e6129bd7fb18f8d5e234009c8c37061da"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/grasp_surface_selection.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 10927,
+          "sha256": "3237f42d62626df21d85af05b50102aecb0f57f34e10e7ca98a7bcc45135da7f"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/graspnet_mtc_pick.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 31502,
+          "sha256": "75407c16b945279a7cb16704ea1d90949f26ae31e703c777fe438974a9f8c4e4"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/hardware_sink.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 135423,
+          "sha256": "c1c43bbc468a003664bf4196fa20c53e8bfec38c330c5e02bc7e68da29b703bf"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/held_place.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 17888,
+          "sha256": "f012c0e4767b3c489690e65d85cdf7e4b1ba4941f25e768c552e2afd10dd0c65"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/held_route_bridge.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 32087,
+          "sha256": "4147f01a45ebdf94877fbed29e38a703bff14204f357cbf1680db8b9258a550c"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/home_motion.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5768,
+          "sha256": "2174ff14625e29c49c9b62786e11028ee8ad2a59e1ce080915ba560f56aa224c"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/mtc_bed_place.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5747,
+          "sha256": "421cdefe90868de39fec9b712d63eef3ee6cb97b061a9ba791f94349188d1363"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/mtc_contact.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 14038,
+          "sha256": "6cf2e6793ebfa8a76456179532d7d2ea9903d77a465266217f270db829d1d5bb"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/mtc_continuation.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2966,
+          "sha256": "72144c33d61d536f71826e0c4550caeebb1b89f9d3cd73732f6e4f181372b547"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/mtc_printer_pick.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 73061,
+          "sha256": "94fbd5ef56ef88ad1e93e37d68ca38aafd77088dba42a5844613676ad8c71b33"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/mtc_transfer.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 44521,
+          "sha256": "66a4ba8538b9b533f537758913407a78b37a71e1ea154bc0727397e31baace6c"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/mtc_weigh_transfer.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 32756,
+          "sha256": "58b677cbc4eaa87759b44484cc058569e2175409db2ec7424be41efd970e4530"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/physical.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100755",
+          "size": 26201,
+          "sha256": "2e6460fdedbf3b1f09c7ec0d8629216f57989c7d5713b5fe0dd76efc4f68013c"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/pick_planner_worker.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 19711,
+          "sha256": "b4057820cf5c4dd92baa0a3fd240e8e3379f6215e556bd3860f9543a2bd14c50"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/placement_feedback.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1864,
+          "sha256": "22a2d8fa34c06580d715cf7f02f8b344571bfcce40de9856e508d21f6b6e0e46"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/planning.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100755",
+          "size": 38999,
+          "sha256": "76fd1a364b01b5be6f6b1b895794fcc4842bcfa9742b5661105f01784a7c0767"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/planning_execution.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 52633,
+          "sha256": "8c1dd6d5fa3e4f6131ff902d37484bf8bc3da755290f4bafedd5087826aba7a5"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/planning_force.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6578,
+          "sha256": "0a2b5d788d4652220592b6939e6f78ae1083ced1e52111c9b8d5d9ce75925d3a"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/planning_ros.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6699,
+          "sha256": "9f40465d180a2d92d5c44cfd33f37405eddb4d4a44c83fcefcc4e4357872bcf8"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/planning_services.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 8649,
+          "sha256": "9c5c4750b792a1e1bd0c08a06272830c11eae85bea06ce07b96d6165328c4048"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/platen_rgbd.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 24558,
+          "sha256": "d6ef4285643e854f7164bb66b74904ff73c86fe82cc4ad63e200abcedee0dea9"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/printer_alignment.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 10210,
+          "sha256": "fb3f03fd50838322f33642db37a8864d306c96483ebbb11d9ce905003e6f3655"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/printer_clearance.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1317,
+          "sha256": "390d590821b1388502ee0deb6e8a49a5bd25383695e2a550f8047f9037cded4f"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/printer_contact_frame.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7019,
+          "sha256": "c4c871fb2a1181da8e155013fb4b246161ef8a3859e4d93eb297ffc3151312e9"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/printer_entrance_registration.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 9328,
+          "sha256": "f914a19e6835d703fe0c1711173cb094a9902fe9b6c07f152d769e5f2f04655c"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/printer_wrist_bed.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 24229,
+          "sha256": "c14744948725112892573afa89748d28704e31f896ab0465fa612fc7c6cb1dc6"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/replay_mtc_plan.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7403,
+          "sha256": "92909ae556a183f2a34a0d3b0f08736ccce44fc67493ae2822d7b1839a1d4ad5"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/retained_target.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2295,
+          "sha256": "46ed97382396944cce54beba57e6c20b42a046e3a54aacf49823ece3ad82618a"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/scale_transfer_geometry.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 15672,
+          "sha256": "bd8ef8e747b1d51e8572f639ddf09ef18b2a1444713e21f90bc961c93a553fd3"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/scale_weigh.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 16658,
+          "sha256": "880ad126fecd8702c14b8327c6934933ff05ff484b252c3407f9d67804683396"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/skill_calibration.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1983,
+          "sha256": "6186e45734fbace9ed75739e328c06b25a23f29fd08e3807216fa9aa20886b0d"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/skill_dataset.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5043,
+          "sha256": "9fc61781ab0500de792816b273383af7b758c2b58fd53da4a1a0ce579b4c0ca0"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/skill_export.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 15364,
+          "sha256": "7a6e90dbd3ddab58d969c20b607056f0e225d27977809093b1e6e9f361269309"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/skill_markers.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1839,
+          "sha256": "3fc0a34bc780f08d154afbe0a124687e225dd550f93f4407f65542d8ae6a8d75"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/skill_station.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 23794,
+          "sha256": "3af8b5db4407a00e929332b2bb19c8b3ca2598cd211cca1961d1ed132fe3b115"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/skill_station.sh": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 566,
+          "sha256": "fa943a7a72f885d4e794ee9b190243bef9765036871352ccbe08c490aa85caeb"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/skill_stream.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5501,
+          "sha256": "9abaafd9aaa77ebd27a51e3de097d1e926b43e5dbf2b1b06ee989f19e4ebe47b"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/specimen_face_grasp.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 17913,
+          "sha256": "e8df74c8cf0a2f9d28bd806d6fac3eb4de9cc6568e091c42d7f9cec88abe9bbb"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/specimen_reset.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 22206,
+          "sha256": "c1f9f01594dd40066216fbdcdc041da1d5c4626583efd746b29576776f5412ab"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/table_miss.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1925,
+          "sha256": "9b3eb4ec53bd5a1fb3fac0cfd7086a2c6fda968508053dca05a08fbbf3a737eb"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/table_regrasp.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 9713,
+          "sha256": "9a5b87429fbf062f65abfc303c7f2e283a186ec01048bf310aa04d4e4c63d1e8"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/table_setdown.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 10904,
+          "sha256": "878e9ad6822ab8a26a34d45191277edca629fac3eeea3068fd8249ec1c914c01"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/telemetry_publisher.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2501,
+          "sha256": "d833e18c057e1c34a25c4838e35a4d59ed7d46a02a7b3747ed0d7d7eddd90ebd"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/utm_placement.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 763,
+          "sha256": "beb089f8008d30a4dc5e3e6b61f0d806faf9828d89598badf08bb366d8875698"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/utm_setdown.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5137,
+          "sha256": "941115e2a536b6d1c03545fa5b05c89af1d7fcb2a7fc25536b6d74d2a1a58b5c"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/utm_specimen_faces.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6064,
+          "sha256": "0e3cb293da38e934d7aab58ea8c5a982bd30f427d1ae6bed5b24efab488f91a2"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/wrist_feedback.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5684,
+          "sha256": "c94fab344289b5083c3c664bf77cb607abd8da9e46f8b8f9ab2b4c644a416420"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/setup/manifests/runtime-dependencies.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1152,
+          "sha256": "5bcab7cb14d4dee89d588e74a46d9f279c308ef31cbb008bef80635de97b6923"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/setup/patches/lerobot-active.patch": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 208255,
+          "sha256": "df4d3a46451bb56e33ba77cab5fe5bac3a8fc3fd32fbae78ff2f5835d103bc20"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/desk_geometry.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2022,
+          "sha256": "ed4ec3abe7d93ff4bf21499a99f314dea268b44c38cc1f8dd1f20a43b3e724dd"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/export.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7172,
+          "sha256": "239d418f98d3d3d80b2b131dbe19cb63e23dee01f6d9adc09825dc683c4a9944"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/height_measurement.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5498,
+          "sha256": "914b392b74fb4ace04682db4095800983d96660740c29c068b5d173bd4b89532"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/layout.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 2669,
+          "sha256": "852591281893d5c0662bea9e2cbfb6ed75c87f7de47187d50a2074182ff15a43"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/paired_registration.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5766,
+          "sha256": "46c13009a683ec64f189ec47c669696ef6c718dab06828a91cab648ada8c1aca"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/position_job.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7528,
+          "sha256": "f3ab9804ebbf2f1a2cca6852132ab7fa9e4dc4b240a5c7090df3b3385e61db0d"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/position_measurement.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 20038,
+          "sha256": "052c41677d3931277b72005eec272191a48d49610afe40e48ecfa1a4da25b081"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/position_worker.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 668,
+          "sha256": "4deaf6905c3b6275357dac3e28055348d2604a4c044c1dd45825ededfe028600"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/printer_registration.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 9911,
+          "sha256": "cffb0ead99b128c43ee49c0daee934ef5cb1c7a3c65462cc4e88c8ca21443e5b"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/server.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4793,
+          "sha256": "42474b1a67dbf78054748b9eecf77f0dad5d73ae383916c0f94bafa7e55fe1a6"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/test_height_update.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5178,
+          "sha256": "7f17f08bfe5f2715dd59cf2aa706c170e854182a758401c0dd0d474e67313b2e"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/test_position_job.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 3193,
+          "sha256": "0e2408b8714b4118a07a671396ff8a9811cda93d188d1d58ee4dac06f63f1f0a"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/test_scene_data.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 778,
+          "sha256": "a5cc9b5df9d175f660c3771a8ae8a368c0f07130b7160ef681fba651ee253b81"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/verify.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 3478,
+          "sha256": "e4136aa32b1dff1617f09939fbc528127c056da97976e81fabf0cb27b462f94e"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/wrist_registration.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6525,
+          "sha256": "b8e0deb116ff24309941a17a6800ae2c1058c9b2437b5191496c49ee01d17bb2"
+        }
+      },
+      "runtime/device_bridges/lerobot/rebot_native.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 19632,
+          "sha256": "2ac8a1c26c5743aae7f218bd6a78e6c60b7912f3cffbfc7252bc5ae1cf062aa7"
+        }
+      },
+      "runtime/device_bridges/lerobot/remote_inference.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4283,
+          "sha256": "22be8c3171b5d25f09017dfb59257b6ddf4ae8d093f3b77bef9441f9e0ad1283"
+        }
+      },
+      "runtime/device_bridges/lerobot/task_console.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 11747,
+          "sha256": "78559c1cf38af8c3be383d32907e025e4264a9d146049ef20ae7680b27b40b30"
+        }
+      },
+      "runtime/device_bridges/lerobot/task_workspace.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 1496,
+          "sha256": "7a647f6051d8548b74c13fd127cf51435245da487669f31ebdbb2b9e1144d710"
+        }
+      },
+      "runtime/device_bridges/printer_fleet/park_cooling.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6841,
+          "sha256": "7beaa885cadd6c081b930354a90ce12e8a9e433bb83ed6539d9ebee9de2c8547"
+        }
+      },
+      "runtime/orchestrator/settings_setup.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 13935,
+          "sha256": "51428d621f1ebee607a89e67df6c38c755bc9fde0ecd2696d2b931c092cc651c"
+        }
+      },
+      "runtime/scripts/lerobot_gpu_server.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4158,
+          "sha256": "ed9eb7f68aa4afcede4b60876b9601c5f8eebe79e694ec534fd91f15ca7f87dd"
+        }
+      },
+      "runtime/scripts/lerobot_gpu_transfer.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7073,
+          "sha256": "af4365c7259c85ee27f679d64878ed01e24f6d3d39211833e7213fb59f90e8c6"
+        }
+      },
+      "runtime/scripts/lerobot_mtc_vla.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 8682,
+          "sha256": "bed639fcce13016bf632593db20ab6a6f127a02f56b49f003a0ac3f37e201cda"
+        }
+      },
+      "runtime/scripts/lerobot_remote_probe.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4161,
+          "sha256": "76bbdcc467d67ec63ee07aeef6b58379e8a5e88546c87e4f6c437bc3fb91333d"
+        }
+      },
+      "runtime/scripts/lerobot_vla_device.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 773,
+          "sha256": "2c8bd6f64df4a13d755f1461b497e38a61808fa6d60f396741fdfab639ff3da4"
+        }
+      },
+      "runtime/scripts/prepare_x2d_purge_line_trial.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5162,
+          "sha256": "d3c4578af5f5f0fd9b535716af6b75db20f78c071dcc3afba910f7c5b47586ba"
+        }
+      },
+      "runtime/scripts/rebot_native_runner.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 3882,
+          "sha256": "ce2ad8ebcf02090458ce73353672dc62ab1006ac8bf95a9371c9da87ff4d4357"
+        }
+      },
+      "runtime/tests/integration/test_lerobot_remote_endpoints.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 3699,
+          "sha256": "014042022af3d98519c4455100255b18b3d0fd638185cdbb5bf5a9153a7471f6"
+        }
+      },
+      "runtime/tests/js/lerobot_linear_options.test.cjs": {
+        "previous_identity": {
+          "mode": "100644",
+          "size": 4264,
+          "sha256": "75997cec77d9abd9149838dc64dc0fccfeaa2d072335ddb3dd1372d0f8f93c96"
+        },
+        "current_identity": {
+          "mode": "100644",
+          "size": 5217,
+          "sha256": "8c9a454b9ab6ec9c011442d359a7dbce2f2a49bcacf17cb193562a2ac07d2918"
+        }
+      },
+      "runtime/tests/js/lerobot_rebot_profile.test.cjs": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 8936,
+          "sha256": "606c1df35afeb3e9f43c67ba7a5ead807baf4113a179b233ab15df0865326d8b"
+        }
+      },
+      "runtime/tests/js/lerobot_resource_defaults.test.cjs": {
+        "previous_identity": {
+          "mode": "100644",
+          "size": 1645,
+          "sha256": "0f03b3e810d1fd490856ada8cca10b16b43354f53dd0bf493b550c5489d4618f"
+        },
+        "current_identity": {
+          "mode": "100644",
+          "size": 2775,
+          "sha256": "674b7ca88be932d788b31b72d132891f59d9a84619ec4fc02443ab2ffd4aa1ed"
+        }
+      },
+      "runtime/tests/unit/test_docker_vllm.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4957,
+          "sha256": "ec382ed4a8386d944374f12a0a1d261be255aa541316007bbef8d88ce1c24b48"
+        }
+      },
+      "runtime/tests/unit/test_lerobot_rebot_profiles.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6657,
+          "sha256": "9cef7259a7f141767c8ead09af8e96c814cbc31ddb64a775c81ef69f68d72de0"
+        }
+      },
+      "runtime/tests/unit/test_lerobot_vla_gpu.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 3003,
+          "sha256": "8b807e276e6f764e4f000d0da2b3f0348756347f04f6cdbc988aa506ddfcd296"
+        }
+      },
+      "runtime/tests/unit/test_managed_model_loading.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 6496,
+          "sha256": "973b942ec2153c08b8776701ef26dcbf60d1c20dfc4c078e3787884af2d4e06c"
+        }
+      },
+      "runtime/tests/unit/test_manipulation_lerobot_agent.py": {
+        "previous_identity": {
+          "mode": "100644",
+          "size": 51530,
+          "sha256": "2c0400ebf90e50d27477f0b38d6cdedd08177c4dd39d06873297f8583bca4419"
+        },
+        "current_identity": {
+          "mode": "100644",
+          "size": 52180,
+          "sha256": "dcebd2a8eb1d17c31e9b5b89fbea1a7f329f86604b22498f5e24e9e543f045f4"
+        }
+      },
+      "runtime/tests/unit/test_mtc_recovery_ticket.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 8377,
+          "sha256": "df258c94fb3ba372297d3131e3057678f3bce0e3b0f1b5d7cd140d78345be672"
+        }
+      },
+      "runtime/tests/unit/test_rebot_native.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 17164,
+          "sha256": "295b9c7be52006629300b1da7332c846b1e07a68c5f21ec8664869afda617868"
+        }
+      },
+      "runtime/tests/unit/test_x2d_park_cooling.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7673,
+          "sha256": "9114c740d764ffddb616192e5c2fc981fdf8d07a04d94db668942354e1af186a"
+        }
+      },
+      "runtime/utils/lerobot_rollout_profile.py": {
+        "previous_identity": {
+          "mode": "100644",
+          "size": 6575,
+          "sha256": "ca73f0300e7db31777f06a1762e5200aab5918a9aaf342976fd2ef57175e8258"
+        },
+        "current_identity": {
+          "mode": "100644",
+          "size": 6911,
+          "sha256": "3ecfd5d445a98bce5b9b79b4d086deb7b8ce54f45b93e508b3be65aada815196"
+        }
+      },
+      "runtime/utils/manipulation_profile.py": {
+        "previous_identity": {
+          "mode": "100644",
+          "size": 16863,
+          "sha256": "9dbd54b23493db3083854259acb154057177fba1fe845e3139fe2b1eb0be9967"
+        },
+        "current_identity": {
+          "mode": "100644",
+          "size": 16993,
+          "sha256": "ac16296a2f9c605bf475b137b0988d9fd4a1b005c6cbe8687e81787967c1d112"
+        }
+      },
+      "runtime/web/static/lerobot_b601.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5209,
+          "sha256": "545f34da02e734f304bb039f15b65bdfc13abf0dd7b946ddab56540334cd6603"
+        }
+      },
+      "runtime/web/static/lerobot_b601.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 15746,
+          "sha256": "c9f6dc06b57612305bbdacc10befdb254bc24bca0dda26b2756c7483f4c67bee"
+        }
+      },
+      "runtime/web/static/lerobot_skills.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5351,
+          "sha256": "d4b6ec04d6f77125a8f10aefcc5914e027e5cfa706895b4454abc530c681c27f"
+        }
+      },
+      "runtime/web/static/lerobot_workcell.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7611,
+          "sha256": "c8bb41e9b2de7e65ca2dc64dde707295eb5c398b4e985500cc77ff6902f859c5"
+        }
+      },
+      "runtime/web/static/manipulation_bridge.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 16620,
+          "sha256": "ea1eea7a6ecf0710efd3ce044ece181cbb0fa1d9378bb568d2108eb54060901e"
+        }
+      },
+      "runtime/web/static/manipulation_bridge.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 19397,
+          "sha256": "bf9e73cb9aa810e2d5c333371ad4bcb87789bc7aeb6394c23d7f4794fb9f111e"
+        }
+      },
+      "runtime/web/static/workcell-alignment.html": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 4126,
+          "sha256": "d96de362e6d7a1cbd9b1f7658692f349f20b15cd389a1b685031f119e6b21f20"
+        }
+      },
+      "runtime/web/static/workcell-alignment.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 7805,
+          "sha256": "1cc69f315815ca2c3cf49575819b36189b0c45d8d9ef6334e95b93d9f75e4d38"
         }
       }
     }

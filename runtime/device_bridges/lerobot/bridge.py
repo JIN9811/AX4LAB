@@ -49,6 +49,8 @@ from urllib.request import Request, urlopen
 
 from PIL import Image, ImageDraw
 from device_bridges.lerobot import rebot_native
+from device_bridges.lerobot.remote_inference import resolve_endpoint
+from scripts.lerobot_vla_device import cuda_device
 from utils.runtime_paths import RuntimePaths
 from utils.runtime_process import path_metadata
 
@@ -758,8 +760,18 @@ class LeRobotBridge:
     def config_status(self) -> dict[str, Any]:
         """Return GUI-friendly configuration and current session summary."""
         profiles = [self._public_profile(profile) for profile in self._profiles()]
+        native_settings = {key: rebot_native.load_settings(self, key) for key in rebot_native.TYPES}
+        rebot_resources = {}
+        if any(profile["profile_id"] in rebot_native.TYPES for profile in profiles):
+            try:
+                rebot_resources = self.rebot_provider.isaac_resources()
+            except (ImportError, OSError, ValueError):
+                # The LeRobot bridge is also distributed without the optional workcell.
+                pass
         return {
-            "rebot_native_settings": {key: rebot_native.load_settings(self, key) for key in rebot_native.TYPES},
+            "rebot_isaac_resources": rebot_resources,
+            "rebot_native_settings": native_settings,
+            "rebot_arm_connections": rebot_native.arm_connections(native_settings.get("rebot_b601_rs")),
             "ok": True,
             "tool": "lerobot.config",
             "default_profile_id": self.config.default_profile_id,
@@ -2452,8 +2464,6 @@ class LeRobotBridge:
 
     def train_start(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Start LeRobot policy training in test or gated live mode."""
-        if rebot_native.selected(self, payload):
-            return rebot_native.start(self, "train", payload or {})
         request = LeRobotSessionRequest.model_validate(payload or {})
         mode = request.runtime_mode or request.mode
         profile = self._profile(request.profile_id)
@@ -2520,11 +2530,20 @@ class LeRobotBridge:
             event_payload=payload or {},
         )
 
+    def _stop_dataset_session(self, tool, payload, workflow, stopped_status="STOPPED"):
+        # A dataset job uses the common worker, not the Rebot motor runner.
+        # Never fall back to the other robot's latest job or global cleanup.
+        scoped = rebot_native.selected(self, payload)
+        if scoped:
+            session = rebot_native.profile_session(self, workflow, payload)
+            if not session:
+                return rebot_native.status(self, workflow, payload)
+            payload = {**payload, "session_id": session["session_id"]}
+        return self._stop_session(tool, payload, workflow, stopped_status=stopped_status, strict_session=scoped)
+
     def train_cancel(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Cancel training idempotently."""
-        if rebot_native.selected(self, payload):
-            return rebot_native.stop(self, "train", payload or {})
-        return self._stop_session("lerobot.train.cancel", payload or {}, "train", stopped_status="CANCELLED")
+        return self._stop_dataset_session("lerobot.train.cancel", payload or {}, "train", "CANCELLED")
 
     def train_status(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Return training status."""
@@ -2541,12 +2560,57 @@ class LeRobotBridge:
         return bool(session and session.get("workflow") == workflow and session.get("mode") == "test"
                     and session.get("virtual_bridge_simulation") is True and not session.get("native_rebot"))
 
+    def check_remote_endpoint(self, entry) -> dict[str, Any]:
+        """Probe the same client environment as a rollout, without claiming the robot."""
+        try:
+            command = self._conda_python_command(self.config.smolvla_conda_env_name)
+            spec = ({"client": entry.client_config(), "fps": entry.fps}
+                    if entry.deployment else {"endpoint": entry.endpoint})
+            result = subprocess.run(
+                [*command, str(self._runtime_root / "scripts" / "lerobot_remote_probe.py"), json.dumps(spec)],
+                cwd=self._runtime_root, capture_output=True, text=True, timeout=25,
+                env=self._source_environment({"OMP_NUM_THREADS": "1"}),
+            )
+            if result.returncode == 0 and result.stdout.strip():
+                return json.loads(result.stdout.strip().splitlines()[-1])
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "Remote client timed out"}
+        except (OSError, ValueError):
+            pass
+        return {"ok": False, "error": "Check the SmolVLA environment and remote client installation"}
+
     def rollout_start(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Start LeRobot policy inference/rollout."""
-        if not self._virtual_motion_request(payload) and rebot_native.selected(self, payload):
+        # Test-mode rollouts use the existing virtual bridge. Live B601 policies
+        # are executed by the VLA action in the task console.
+        if (rebot_native.selected(self, payload) and payload
+                and (payload.get("runtime_mode") or payload.get("mode")) == "test"):
+            payload = {**payload, "virtual_bridge_simulation": True}
+        native = not self._virtual_motion_request(payload) and rebot_native.selected(self, payload)
+        remote_requested = str((payload or {}).get("rollout_inference_type") or "").strip().lower() == "remote"
+        if native and not remote_requested:
             return rebot_native.start(self, "rollout", payload or {})
         raw_payload = dict(payload or {})
         request = LeRobotSessionRequest.model_validate(raw_payload)
+        remote = None
+        if remote_requested:
+            try:
+                if native:
+                    raise ValueError("Remote SmolVLA is not a native Rebot policy")
+                root = self.config.paths.memory_root if self.config.paths else self.config.session_memory_path.parent
+                remote = resolve_endpoint(root, request.rollout_remote_endpoint_id, request.profile_id, request.policy_type)
+                if not remote.deployment:
+                    info = self.check_remote_endpoint(remote)
+                    if not info.get("ok") or not info.get("contract"):
+                        raise ValueError(info.get("error") or "No active deployment")
+                    remote = type(remote).model_validate({**remote.model_dump(), **info["contract"]})
+            except ValueError as exc:
+                return self._error("lerobot.rollout.start", request.runtime_mode or request.mode,
+                                   request.profile_id, "LEROBOT_REMOTE_CONFIG_INVALID", str(exc))
+            request = request.model_copy(update={
+                "policy_path": "", "policy_checkpoint_path": "", "policy_repo_id": "",
+                "rollout_inference_type": "remote", "fps": remote.fps,
+            })
         if self._virtual_motion_request(raw_payload):
             # The simulator has no motor interpolation worker. Saved hardware
             # options must never select a live-only adapter or launch process.
@@ -2576,13 +2640,14 @@ class LeRobotBridge:
         if blocked:
             return blocked
         try:
-            request = self._rollout_request_with_local_policy(request)
+            if remote is None:
+                request = self._rollout_request_with_local_policy(request)
             request = self._rollout_request_with_eval_dataset(request)
             request = self._rollout_request_with_manual_stop(request)
             request, _, dataset_detail = self._record_start_request(request)
         except ValueError as exc:
             return self._error("lerobot.rollout.start", request.runtime_mode or request.mode, request.profile_id, "LEROBOT_POLICY_CONFIG_INVALID", str(exc))
-        policy_ref = self._policy_ref(request)
+        policy_ref = f"remote://{request.rollout_remote_endpoint_id}" if remote else self._policy_ref(request)
         if not policy_ref and (request.runtime_mode or request.mode) == "live":
             return self._error("lerobot.rollout.start", "live", request.profile_id, "LEROBOT_POLICY_PATH_REQUIRED", "Live rollout requires policy_path, policy_checkpoint_path, or policy_repo_id.")
         policy_type = self._canonical_policy_type(request.policy_type or "act")
@@ -2593,9 +2658,18 @@ class LeRobotBridge:
         rtc_supported = self._is_rtc_supported_policy(policy_type)
         rtc_enabled = rtc_supported and inference_type == "rtc"
         uses_rtc_runner = is_pi05 or rtc_enabled
-        policy_args = [f"--policy.path={policy_ref or str(self.config.fake_checkpoint_root / 'policy.ckpt')}"]
+        policy_args = remote.arguments() if remote else [
+            f"--policy.path={policy_ref or str(self.config.fake_checkpoint_root / 'policy.ckpt')}"
+        ]
         device_override = str(raw_payload.get("device") or "").strip()
-        if device_override:
+        if not remote and self._requires_vla_gpu(request):
+            try:
+                device_override = cuda_device(device_override)
+            except ValueError as exc:
+                return self._error("lerobot.rollout.start", mode, request.profile_id,
+                                   "LEROBOT_VLA_GPU_REQUIRED", str(exc))
+            request = request.model_copy(update={"device": device_override})
+        if device_override and not remote:
             if uses_rtc_runner:
                 policy_args.append(f"--device={device_override}")
                 policy_args.append(f"--policy.device={device_override}")
@@ -2610,9 +2684,9 @@ class LeRobotBridge:
             if rtc_enabled and request.rollout_action_queue_size_to_get_new_actions is not None:
                 queue_size = max(1, int(request.rollout_action_queue_size_to_get_new_actions))
                 policy_args.append(f"--action_queue_size_to_get_new_actions={queue_size}")
-        if "policy_use_amp" in raw_payload:
+        if not remote and "policy_use_amp" in raw_payload:
             policy_args.append(f"--policy.use_amp={_bool_arg(request.policy_use_amp)}")
-        if request.rollout_temporal_ensemble and not is_pi05 and not self._is_vla_policy(policy_type):
+        if not remote and request.rollout_temporal_ensemble and not is_pi05 and not self._is_vla_policy(policy_type):
             coeff = float(request.rollout_temporal_ensemble_coeff or 0.01)
             policy_args.append(f"--policy.temporal_ensemble_coeff={coeff}")
             policy_args.append("--policy.n_action_steps=1")
@@ -2925,7 +2999,7 @@ class LeRobotBridge:
 
     def visualize_stop(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Stop LeRobot dataset visualization idempotently."""
-        return self._stop_session("lerobot.visualize.stop", payload or {}, "visualize")
+        return self._stop_dataset_session("lerobot.visualize.stop", payload or {}, "visualize")
 
     def visualize_status(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Return LeRobot dataset visualization status."""
@@ -7544,6 +7618,10 @@ class LeRobotBridge:
             "error": None,
         }
 
+    def on_native_exit(self, session_id: str, callback) -> None:
+        """Notify the manual workcell owner after the native process has exited."""
+        rebot_native.on_exit(self, session_id, callback)
+
     def sessions_recent(self) -> list[dict[str, Any]]:
         """Return recent sessions for GUI status."""
         for session in self._sessions.values():
@@ -8273,6 +8351,7 @@ class LeRobotBridge:
             "policy_checkpoint_path": request.policy_checkpoint_path,
             "policy_repo_id": request.policy_repo_id,
             "rollout_inference_type": request.rollout_inference_type,
+            "rollout_remote_endpoint_id": request.rollout_remote_endpoint_id,
             "plc_rollout_stop_enabled": bool(request.plc_rollout_stop_enabled),
             "active_robot_cam_home_pose_path": self._active_robot_cam_home_pose_path(request),
             "active_robot_cam_capture_pose_path": self._active_robot_cam_capture_pose_path(request),
@@ -8282,6 +8361,8 @@ class LeRobotBridge:
             "virtual_bridge_simulation": bool(request.virtual_bridge_simulation),
             "tts": self._tts_config_for_request(request) if workflow == "record" else {},
         }
+        if workflow == "rollout" and request.rollout_inference_type == "remote":
+            session["checkpoint_path"] = f"remote://{request.rollout_remote_endpoint_id}"
         if mirror_preflight and request.isaac_mirror_enabled and workflow in {"teleoperate", "record"}:
             session["isaac_mirror_receiver_preflight"] = {
                 "ok": bool(mirror_preflight.get("ok")),
@@ -8590,11 +8671,15 @@ class LeRobotBridge:
         )
 
     def _session_status(self, tool: str, payload: dict[str, Any], workflow: str, *, prefer_active: bool = False) -> dict[str, Any]:
-        if not self._virtual_motion_session(payload, workflow) and rebot_native.selected(self, payload):
+        scoped = rebot_native.selected(self, payload)
+        if scoped and workflow in {"teleoperate", "record", "rollout", "replay"} and not self._virtual_motion_session(payload, workflow):
             return rebot_native.status(self, workflow, payload)
         request = LeRobotBaseRequest.model_validate(payload or {})
         mode = request.runtime_mode or request.mode
-        session = self._resolve_session(request.session_id, workflow, prefer_active=prefer_active)
+        if scoped and workflow in {"train", "visualize"}:
+            session = rebot_native.profile_session(self, workflow, payload)
+        else:
+            session = self._resolve_session(request.session_id, workflow, prefer_active=prefer_active)
         profile_id = str(session.get("profile_id") if session else request.profile_id or self._selected_profile_id)
         if session is None:
             step_trace = [{"step": "STATUS", "status": "idle", "detail": f"no active {workflow} session"}]
@@ -11354,6 +11439,8 @@ class LeRobotBridge:
             "ATR_LEROBOT_OBSERVATION_PIPELINE_ID": pipeline_id,
         }
         env.update(self._linear_environment(workflow, request, session_id))
+        if workflow == "rollout" and self._requires_vla_gpu(request):
+            env["AX4LAB_VLA_DEVICE"] = cuda_device(request.device)
         mode = request.runtime_mode or request.mode
         if mode == "live" and workflow in {"teleoperate", "record"} and request.isaac_mirror_enabled:
             mirror_session_id = session_id or request.session_id or ""
@@ -12031,6 +12118,23 @@ class LeRobotBridge:
         clean = str(engine or "piper").strip().lower()
         return clean if clean in {"piper", "spd-say", "espeak", "espeak-ng"} else "piper"
 
+    @staticmethod
+    def _smolvla_rgbd_inputs(features: dict[str, Any]) -> dict[str, Any]:
+        """Keep depth in the dataset without feeding it to the three-channel encoder."""
+        if not isinstance(features, dict) or not any(k.startswith("observation.depth.") for k in features):
+            return {}
+        state = features.get("observation.state", {}).get("shape")
+        if not state:
+            return {}
+        inputs = {"observation.state": {"type": "STATE", "shape": state}}
+        for key, spec in features.items():
+            if not key.startswith("observation.images.") or spec.get("dtype") not in ("image", "video"):
+                continue
+            shape = spec.get("shape") or []
+            if len(shape) == 3 and shape[-1] == 3:
+                inputs[key] = {"type": "VISUAL", "shape": [3, *shape[:2]]}
+        return inputs if len(inputs) > 1 else {}
+
     def _train_args(self, profile: RobotProfile, request: LeRobotSessionRequest) -> list[str]:
         """Build this repository's LeRobot train command arguments."""
         extra = self._validated_train_extra_args(self._train_extra_args_with_policy_defaults(request))
@@ -12067,6 +12171,13 @@ class LeRobotBridge:
         if pretrained_policy:
             pretrained_key = "policy.pretrained_path" if self._uses_pi05_dataset_runtime(policy_type) else "policy.path"
             args.append(f"--{pretrained_key}={pretrained_policy}")
+        if self._is_smolvla_policy(policy_type) and not request.resume and not any(
+            arg.startswith(("--policy.input_features=", "--rename_map=", "--policy.path=")) for arg in extra
+        ):
+            info = self._read_json_dict(Path(dataset_root) / "meta" / "info.json")
+            inputs = self._smolvla_rgbd_inputs(info.get("features", {}))
+            if inputs:
+                args.append("--policy.input_features=" + json.dumps(inputs, separators=(",", ":")))
         optional: list[str] = []
         if request.seed is not None:
             optional.append(f"--seed={int(request.seed)}")
@@ -12546,6 +12657,10 @@ class LeRobotBridge:
     def _is_rtc_supported_policy(self, policy_type: str) -> bool:
         canonical = self._canonical_policy_type(policy_type)
         return canonical in {"smolvla", "pi0", "pi05", "pi0fast"}
+
+    def _requires_vla_gpu(self, request: LeRobotSessionRequest) -> bool:
+        return (str(request.rollout_inference_type or "").strip().lower() != "remote"
+                and self._canonical_policy_type(request.policy_type) in {"xvla","smolvla","pi0","pi05","pi0fast"})
 
     def _is_vla_policy(self, policy_type: str) -> bool:
         canonical = self._canonical_policy_type(policy_type)
@@ -14508,8 +14623,10 @@ print(json.dumps({"ok": True, "key": key_name}))
         if not path.exists() or not path.is_file():
             return ""
         try:
-            data = path.read_bytes()
-            return data[-max_chars:].decode("utf-8", errors="replace")
+            with path.open("rb") as stream:
+                size = stream.seek(0, 2)
+                stream.seek(max(0, size - max_chars) if max_chars > 0 else 0)
+                return stream.read().decode("utf-8", errors="replace")
         except Exception:
             return ""
 

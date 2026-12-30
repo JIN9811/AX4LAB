@@ -131,6 +131,9 @@ private Q_SLOTS:
     auto node = rclcpp::Node::make_shared("test_motor_controls");
     auto publisher = node->create_publisher<std_msgs::msg::String>("/hardware/output_status", 1);
     QString fault = "left motor 4: over-temperature";
+    bool feedback_reset = false;
+    QString isolated;
+    bool partial = false;
     bool enabled = true;
     bool hold = true;
     bool publishing = true;
@@ -148,6 +151,13 @@ private Q_SLOTS:
         fault.clear();
         response->success = true;
       });
+    auto reset_hold = node->create_service<Trigger>("/planning/recovery/hold/both",
+      [&](const Trigger::Request::SharedPtr, Trigger::Response::SharedPtr response) {
+        requests << "reset-hold";
+        fault.clear();
+        isolated.clear();
+        response->success = true;
+      });
     auto rearm = node->create_service<Trigger>("/planning/rearm",
       [&](const Trigger::Request::SharedPtr, Trigger::Response::SharedPtr response) {
         requests << "rearm";
@@ -161,9 +171,11 @@ private Q_SLOTS:
       if (!publishing) return;
       const double now = std::chrono::duration<double>(
         std::chrono::system_clock::now().time_since_epoch()).count();
-      const QJsonArray released = enabled ? QJsonArray{} : QJsonArray{"left", "right"};
+      const QJsonArray released = partial ? QJsonArray{"left"} : enabled ? QJsonArray{} : QJsonArray{"left", "right"};
       const QJsonObject state{{"timestamp", now}, {"enabled", enabled}, {"released_sides", released},
-        {"fault", fault}, {"hold_requested", false}, {"vr_mode", hold ? "HOLD" : "TELEOP"}};
+        {"fault", fault}, {"feedback_reset_available", feedback_reset},
+        {"isolated_reset_side", isolated}, {"single_arm_reset", true},
+        {"hold_requested", feedback_reset}, {"vr_mode", hold ? "HOLD" : "TELEOP"}};
       std_msgs::msg::String message;
       message.data = QJsonDocument(state).toJson(QJsonDocument::Compact).toStdString();
       publisher->publish(message);
@@ -185,6 +197,34 @@ private Q_SLOTS:
     QVERIFY(!clear->styleSheet().isEmpty());
     QVERIFY(!on->isEnabled() && !clear->isEnabled());
     QVERIFY(requests.empty());
+    feedback_reset = true;
+    fault = "CAN feedback timeout";
+    QTRY_VERIFY_WITH_TIMEOUT(clear->isEnabled() && state->text().contains(fault), 3000);
+    QTest::mouseClick(clear, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(!clear->isEnabled() && clear->styleSheet().isEmpty(), 3000);
+    QCOMPARE(requests, QStringList{"reset"});
+    QVERIFY(enabled);
+    requests.clear();
+    feedback_reset = false;
+    isolated = "right";
+    fault = "right motor 2 isolated";
+    QTRY_VERIFY_WITH_TIMEOUT(clear->isEnabled() && state->text().contains(fault), 3000);
+    QTest::mouseClick(clear, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(!clear->isEnabled() && clear->styleSheet().isEmpty(), 3000);
+    QCOMPARE(requests, QStringList{"reset-hold"});
+    QVERIFY(enabled);
+    requests.clear();
+    partial = true;
+    fault = "left: stopped";
+    QTRY_VERIFY_WITH_TIMEOUT(clear->isEnabled() && state->text().contains(fault), 3000);
+    QTest::mouseClick(clear, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(clear->styleSheet().isEmpty(), 3000);
+    QCOMPARE(requests, QStringList{"reset"});
+    QVERIFY(enabled);
+    requests.clear();
+    partial = false;
+    fault = "left motor 4: over-temperature";
+    QTRY_VERIFY_WITH_TIMEOUT(!clear->isEnabled() && state->text().contains(fault), 3000);
     QTest::mouseClick(off, Qt::LeftButton);
     QTRY_VERIFY_WITH_TIMEOUT(clear->isEnabled(), 3000);
     QVERIFY(!on->isEnabled());

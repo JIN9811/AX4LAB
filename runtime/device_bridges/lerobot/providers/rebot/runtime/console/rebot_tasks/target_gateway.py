@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from .store import atomic_json
 from .model import valid_id
+from .task_calls import has_calls
 
 TARGETS={'physical':'http://127.0.0.1:8787','isaac':'http://127.0.0.1:8789'}
 TERMINAL={'SUCCEEDED','FAILED','CANCELED'}
@@ -119,6 +120,13 @@ class TargetRouter:
                 if selected.get('active_run'):raise GatewayError(409,'This execution target already has an active task.')
                 if target=='isaac':
                     saved=self.transport('physical','GET','/api/tasks/'+body['task_id'])
+                    if saved['task'].get('root') and has_calls(saved['task']):
+                        saved=self.transport('physical','GET','/api/tasks/'+body['task_id']+'?resolved=1')
+                    revisions=saved.pop('call_revisions',{})
+                    if 'call_revisions' in body:
+                        body=body.copy()
+                        if body.pop('call_revisions')!=revisions:
+                            raise GatewayError(409,'A called task changed. Review its new revision before running.')
                     if type(body.get('revision')) is not int or saved['revision']!=body['revision']:raise GatewayError(409,'Task revision changed; reload the saved task.')
                     if saved.get('archived_at'):raise GatewayError(409,'Restore the archived task before execution.')
                     self.transport('isaac','POST','/api/execution-snapshot',saved)

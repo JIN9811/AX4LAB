@@ -319,6 +319,16 @@ WebSocket 요청에 `Authorization: Bearer <AX4LAB_REMOTE_TOKEN>` 헤더를 설�
 
 ![태스크별 에이전트 브릿지 설정](../gui/assets/screenshots/2026-12-22/lerobot-agent-bridge.png)
 
+**SmolVLA 원격 추론(선택)** — 기본값은 **Local**입니다. 카메라 수집·기록·보간과 로봇 제어는 이 PC에서 처리하고, 원격 서버는 관측값과 지시문을 받아 동작을 계산합니다.
+
+- **Inference servers → Add endpoint**에서 이름과 Zenoh 주소(SSH 터널 예: `tcp/127.0.0.1:17447`)만 입력합니다. 서버는 로봇과 독립적입니다. 연결할 때 서버가 알리는 모델과 동작 주기를 읽습니다. 기존 고정 배포 설정도 사용할 수 있습니다.
+- 외부에서 실행한 서버는 정책 서버와 터널을 먼저 켠 뒤 **Check**로 배포 정보를 확인합니다. 관리형 서버는 아래의 MTC **Load**가 터널과 서버를 함께 실행합니다.
+- **Inference target**에서 원격 대상을 선택합니다. 단독 실행은 **Save Rollout Defaults**로 저장합니다. MAN에서는 선택이 현재 태스크에 자동 저장됩니다. 원격은 서버의 동작 FPS와 청크 방식을 사용하며, 실패해도 로컬 모델로 자동 전환하지 않습니다.
+
+**MTC 작업 편집기 → VLA** — **Inference server**에서 로컬 또는 관리형 원격 서버를 고르고 **Model file**에서 `model.safetensors`를 선택합니다. **Load**는 로봇을 연결하지 않습니다. 원격에서는 추론 파일만 전송하고 체크섬이 일치하면 서버 GPU에 로딩합니다. 같은 모델은 캐시를 재사용합니다. 로컬과 관리형 원격 모두 CUDA를 사용할 수 없으면 CPU로 전환하지 않습니다.
+
+**Play loaded**로 재생하거나 **Load & play**로 한 번에 실행합니다. 재생 중 **Live instruction → Apply instruction**은 이번 재생에만 적용됩니다. **Unload**는 이 워커가 실행한 GPU 서버와 터널을 종료하며, 전송한 파일은 남깁니다. [워커 실행과 장비 연결](../../runtime/device_bridges/lerobot/providers/rebot/runtime/docs/vla-node.md)
+
 **완료 확인** — 다음 세션의 태스크별 저장값이 의도와 일치합니다.
 실행 중에는 MAN의 텔레메트리·정책 추적 정보·산출물(artifact)을 확인합니다.
 3D 로봇 표시만으로 파지/배치 성공을 판단하지 않습니다.

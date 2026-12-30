@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 
 from rebot_vr_mock.bed_visual import BedVisualSamples
+from rebot_vr_mock.skill_camera import CameraTap
 from grasp_search_surfaces import (BedHeights, CameraGrid, NAMES, PRINTERS, bed_entities, display_surfaces,
                                     read_json, search_surfaces)
 
@@ -255,7 +256,15 @@ def track():
                             return True
                         time.sleep(.5)
                         continue
-                    profile = pipe.start(config)
+                    # Keep the original tracker cadence. The recorder sees the
+                    # native stream independently of the 5 Hz scene updates.
+                    tap = CameraTap('front')
+                    frames = rs.frame_queue(1)
+                    def deliver(frame, tap=tap, frames=frames):
+                        if frame.is_frameset():
+                            tap.observe(frame.as_frameset())
+                            frames.enqueue(frame)
+                    profile = pipe.start(config, deliver)
                     started = True
                     scale = profile.get_device().first_depth_sensor().get_depth_scale()
                     align = rs.align(rs.stream.color)
@@ -267,10 +276,10 @@ def track():
                     preview_heights = BedVisualSamples(PRINTERS)
                     preview_revision = None
                     for _ in range(20):
-                        pipe.wait_for_frames(1500)
+                        frames.wait_for_frame(1500)
                     while rclpy.ok() and enabled.is_file():
                         tick = time.monotonic()
-                        fs = pipe.wait_for_frames(1200)
+                        fs = frames.wait_for_frame(1200).as_frameset()
                         color,depth = fs.get_color_frame(),fs.get_depth_frame()
                         if not color or not depth or color.frame_number == previous_frame:
                             continue
@@ -394,6 +403,7 @@ def track():
                     time.sleep(2)
                 finally:
                     if started:
+                        tap.close()
                         try:
                             pipe.stop()
                         except RuntimeError as exc:

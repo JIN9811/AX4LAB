@@ -53,18 +53,35 @@ def _match(window, side, controller, worker, coord, reported, now):
     return None
 
 
+def released_alias(state, side):
+    """A confirmed OFF arm can report the low alias without raising a read error."""
+    if (side not in state.get('released_sides', ()) or state.get('off_unconfirmed')
+            or state.get('fault') or state.get('feedback_errors', {}).get(side)
+            or state.get('manual_enable') is not True or any(state['tracking'].values())
+            or side in state.get('commanded_velocity', {}) or state.get('recovery', {}).get('busy') is not False):
+        return False
+    raw = state.get('raw', {}).get(side, [])
+    coord = state.get('gripper_coordinates', {}).get(side, {})
+    profile = travel_profile(side)
+    if not profile or len(raw) != 7 or not _numeric(raw[6]) or not _numeric(coord.get('native_rad')):
+        return False
+    choices = opening_candidates(coord['native_rad'], *profile)
+    return len(choices) == 2 and abs(raw[6] - choices[0]) < 1e-6
+
+
 def idle_turn_windows(root, state, now):
     """Read one coherent three-frame measurement per stationary arm, if available."""
     if (state.get('controller_running') is not True or state.get('manual_enable') is not True
-            or state.get('enabled') is not False or state.get('commanded_velocity')
             or state.get('local_trajectory') is not False or state.get('recovery', {}).get('busy') is not False
             or state.get('adapter_serials') != ADAPTER_SERIALS or state.get('side_schema') != SIDE_SCHEMA
             or not 0 <= now-state['timestamp'] < 1.):
         return {}
     result = {}
-    for side, error in state.get('feedback_errors', {}).items():
-        if (side not in ADAPTER_SERIALS or state['tracking'].get(side) is not False
-                or not str(error).startswith('Gripper encoder turn unresolved')):
+    for side in ADAPTER_SERIALS:
+        error = state.get('feedback_errors', {}).get(side, '')
+        interrupted = (state.get('enabled') is False and not state.get('commanded_velocity')
+                       and str(error).startswith('Gripper encoder turn unresolved'))
+        if state['tracking'].get(side) is not False or not (interrupted or released_alias(state, side)):
             continue
         try:
             status = read_document(Path(root)/'status.json')

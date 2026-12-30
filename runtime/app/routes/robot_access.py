@@ -195,6 +195,11 @@ def bind_robot_access(services):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         if entry:
             cell.record_manual(entry, result)
+            if result.get("native_rebot") and result.get("session_id") and result.get("status") == "RUNNING":
+                bridge = services._registered_lerobot_bridge()
+                if bridge is not None:
+                    status_action = tool_name.rsplit(".", 1)[0] + ".status"
+                    bridge.on_native_exit(result["session_id"], lambda done: cell.observe_manual(status_action, done))
         elif manual and tool_name.endswith((".status", ".stop", ".control")):
             Workcell(services.RUNTIME_PATHS.memory_root).observe_manual(tool_name, result)
         if publish:

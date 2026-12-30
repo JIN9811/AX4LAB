@@ -12,7 +12,33 @@ class TurnAnchor(NamedTuple):
 
 
 NATIVE_RESUME_TOLERANCE = math.radians(3)
+# A released carriage can relax slightly between the final teleop sample
+# and the first planning sample. This is single-finger travel in metres.
+IDLE_FINGER_SETTLE_M = .001
 SCHEMA = 'gripper_turn_reference_v1'
+
+
+def same_native_turn(side, native, confirmed_native, opening, profile):
+    """Resume an adapter-matched turn after a small, signed encoder displacement."""
+    if confirmed_native is None or opening is None:
+        return False
+    # A controller power cycle can change the turn counter. Never compare
+    # modulo 2*pi here, even if both samples have an identical phase.
+    delta = native - confirmed_native
+    if not math.isfinite(delta):
+        return False
+    if abs(delta) <= NATIVE_RESUME_TOLERANCE:
+        return True
+    from .gripper_coordinates import opening_candidates
+    from .gripper_width import travel_profile, width_map
+    if not side or travel_profile(side) != profile:
+        return False
+    if abs(delta) >= math.pi or abs(delta) * width_map(side).slope > IDLE_FINGER_SETTLE_M:
+        return False
+    # The saved turn must predict a feasible current reading. The caller
+    # still converts the live sample, never the saved angle or a clipped target.
+    return any(abs(value - (opening + delta)) < 1e-6
+               for value in opening_candidates(native, *profile))
 
 
 def reference_path(status_path):

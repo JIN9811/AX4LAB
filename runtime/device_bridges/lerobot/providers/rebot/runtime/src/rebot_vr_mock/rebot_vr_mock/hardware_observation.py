@@ -98,13 +98,17 @@ class PositionReader:
                 failures = _position_failures(futures)
                 exc.position_read_failures = failures
                 exc.position_timeout_id = None
-                if (type(exc) is getattr(self, '_call_error', None) and str(exc) == POSITION_TIMEOUT
-                        and len(futures) == 7 and len(failures) == 1):
-                    exc.position_timeout_id = failures[0]['motor_id']
+                missing = {row['motor_id'] for row in failures}
+                if (len(futures) == 7 and missing and all(
+                        type(futures[mid-1].exception()) is getattr(self, '_call_error', None)
+                        and str(futures[mid-1].exception()) == POSITION_TIMEOUT for mid in missing)):
+                    exc.position_timeout_ids = frozenset(missing)
+                    if len(missing) == 1:
+                        exc.position_timeout_id = failures[0]['motor_id']
                     # Partial samples are evidence of displacement only. Never
                     # expose them as a complete pose or supply a missing value.
                     exc.position_timeout_peers = {mid: f.result() for mid,f in enumerate(futures, 1)
-                                                   if mid != exc.position_timeout_id}
+                                                   if mid not in missing}
                 if hasattr(exc, 'add_note'):
                     exc.add_note('0x7019 failed motor IDs: ' + ', '.join(str(row['motor_id']) for row in failures))
                 raise

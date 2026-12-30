@@ -4906,6 +4906,41 @@ def test_rollout_uses_eval_dataset_name_and_manual_stop_duration(tmp_path: Path)
     assert Path(result["dataset_path"]).parts[-2:] == ("jin", "eval_pick_and_place_cube_rollout")
 
 
+@pytest.mark.parametrize("policy_type", ["smolvla", "pi05", "xvla"])
+def test_local_vla_rollout_rejects_cpu(tmp_path, policy_type):
+    bridge = _bridge(tmp_path)
+    payload = dict(mode="test", profile_id="fake_omx_ai", policy_type=policy_type,
+                   policy_path="fake://checkpoint", device="cpu")
+    assert bridge.rollout_start(payload)["failure_code"] == "LEROBOT_VLA_GPU_REQUIRED"
+
+
+def test_remote_smolvla_uses_native_client_without_local_policy(tmp_path, monkeypatch):
+    bridge = _bridge(tmp_path)
+    payload = dict(mode="test", profile_id="fake_omx_ai", policy_type="smolvla",
+                   rollout_inference_type="remote", rollout_remote_endpoint_id="thor",
+                   policy_path="/stale/local/checkpoint", device="cuda", policy_use_amp=True,
+                   rollout_action_clamp=True, rollout_max_relative_target=4, fps=30)
+    monkeypatch.setattr(bridge, "_rollout_request_with_local_policy", lambda *_: pytest.fail("local lookup"))
+    assert bridge.rollout_start(payload)["failure_code"] == "LEROBOT_REMOTE_CONFIG_INVALID"
+    root = bridge.config.session_memory_path.parent
+    root.mkdir(parents=True, exist_ok=True)
+    entry = dict(name="Thor", endpoint="tcp/127.0.0.1:17447", deployment="smol-test",
+                 semantics="omx-test", profile_id="fake_omx_ai", fps=15, expected_artifact="sha256:" + "a"*64)
+    (root / "lerobot_remote_endpoints.json").write_text(json.dumps({"thor": entry}))
+    for invalid in ({"policy_type": "act"}, {"profile_id": "other"}, {"rollout_remote_endpoint_id": ""}):
+        assert bridge.rollout_start({**payload, **invalid})["failure_code"] == "LEROBOT_REMOTE_CONFIG_INVALID"
+    result = bridge.rollout_start(payload)
+    assert result["ok"], result
+    args = result["command_preview"]
+    for option in ("--inference.type=remote", "--inference.endpoint=tcp/127.0.0.1:17447",
+                   "--inference.deployment=smol-test", "--inference.semantics=omx-test",
+                   "--inference.chunk_merge=aligned", "--inference.refill_seconds=0.8",
+                   "--inference.expected_artifact=" + entry["expected_artifact"],
+                   "--robot.max_relative_target=4", "--dataset.fps=15"):
+        assert option in args
+    assert not any(arg.startswith(("--policy.", "--device=", "--rtc.")) for arg in args)
+
+
 def test_pi05_rollout_uses_dedicated_runtime_and_rtc_command(tmp_path: Path) -> None:
     bridge = _bridge(tmp_path)
 

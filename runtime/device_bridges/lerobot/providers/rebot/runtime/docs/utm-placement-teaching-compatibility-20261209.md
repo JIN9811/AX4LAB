@@ -1,6 +1,18 @@
 # UTM placement and legacy task compatibility — 2026-12-09
 
-## UTM placement
+## Current UTM placement (2026-12-29)
+
+Direct table and scale transfers retain the −25 mm world X offset on both
+arms. Only transfers with an X or Y table regrasp use −8 mm. The planner
+selects the offset from the saved regrasp axis and applies it once to the
+specimen center. Pickup coordinates and the platen model stay unchanged.
+
+| Path | Left placement (mm) | Right placement (mm) |
+| --- | --- | --- |
+| Direct table or scale → UTM | (−310, 20, 85) | (−310, 0, 85) |
+| Scale → X/Y table regrasp → UTM | (−293, 20, 85) | (−293, 0, 85) |
+
+## Original UTM placement (2026-12-09)
 
 Operator requested a 25 mm shift away from the table. In the current world frame
 this is X −25 mm. `tools/utm_placement.py` now supplies the common placement point

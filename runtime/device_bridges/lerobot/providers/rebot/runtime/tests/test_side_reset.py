@@ -114,6 +114,48 @@ def test_state_write_failure_preserves_latch_without_replay(node,tmp_path,monkey
     assert all(m.calls==[('clear',)] for m in node.readers['left'].motors)
 
 
+@pytest.mark.parametrize('side,peer',[('left','right'),('right','left')])
+def test_shared_reset_only_clears_released_side(node,side,peer):
+    node.start_motors()
+    session=node.sessions[peer]
+    node.record_fault(MotorFault(2,16),side)
+    assert request(node,side,False).success
+    prepare_reset(node)
+    result=reset_request(node,'both')
+    assert result.success, result.message
+    assert not node.fault and node.sessions[peer] is session and node.hold_requested
+    assert not node.status_readers[peer].calls
+    assert all(('clear',) in m.calls for m in node.readers[side].motors)
+    assert all(('clear',) not in m.calls and ('disable',) not in m.calls for m in node.readers[peer].motors)
+
+
+@pytest.mark.parametrize('changed',[False,True])
+def test_standalone_mixed_arm_skips_running_and_clean_motors(node,changed):
+    import time
+    node.args.command='reset-errors'
+    prepare_reset(node)
+    node.record_fault(MotorFault(2,16),'right')
+    class Report:
+        reads=0
+        def __call__(self,ids,stamp,mode,allow_fault=False):
+            mid,=ids
+            if mid==2:self.reads+=1
+            self.mode=0 if mid in (2,7) else 2
+            if mid==2 and changed and self.reads>1:self.mode=2
+            return {mid:self.mode}
+        def latest(self,mid):
+            return dict(received=time.time(),mode=self.mode,flags=16 if mid==2 else 0)
+        def close(self):pass
+    node.status_readers['right']=Report()
+    result=reset_request(node,'both')
+    assert result.success is not changed
+    assert bool(node.fault)==changed
+    assert not node.released_sides and not node.sessions
+    for side,reader in node.readers.items():
+        for mid,motor in enumerate(reader.motors,1):
+            assert motor.calls==([('clear',)] if (side,mid)==('right',2) and not changed else [])
+
+
 def test_feature_bit_even_when_no_off_pending(node,monkeypatch):
     packets=[]
     with monkeypatch.context() as patch:

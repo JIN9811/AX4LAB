@@ -285,6 +285,7 @@ class NemoClawVLLMRuntime:
                     return
                 if await self._deployment_desired_replicas(managed.deployment) == 0:
                     await self._wait_for_deployment_pods_deleted(managed.deployment, timeout_s=300)
+                    await self._check_disk_pressure(managed.deployment)
                 await self._kubectl(
                     "scale",
                     "deployment",
@@ -359,12 +360,34 @@ class NemoClawVLLMRuntime:
             raw = await self._kubectl("get", "pods", "-l", selector, "-o", "json", timeout_s=30)
             payload = json.loads(raw)
             items = payload.get("items", []) if isinstance(payload, dict) else []
+            # Kubernetes retains completed and evicted records after the GPU is released.
+            items = [item for item in items if (item.get("status") or {}).get("phase") not in {"Failed", "Succeeded"}]
             if not items:
                 return
             if asyncio.get_running_loop().time() >= deadline:
                 names = [item.get("metadata", {}).get("name", "unknown") for item in items if isinstance(item, dict)]
                 raise RuntimeError(f"Timed out waiting for {deployment} pods to terminate: {names}")
             await asyncio.sleep(2)
+
+    async def _check_disk_pressure(self, deployment: str) -> None:
+        """Explain a hard scheduler refusal before creating a permanently pending replica."""
+        key = "node.kubernetes.io/disk-pressure"
+        try:
+            nodes = json.loads(await self._kubectl("get", "nodes", "-o", "json", timeout_s=5)).get("items")
+            if not nodes or not all(any(t.get("key") == key and t.get("effect") == "NoSchedule"
+                                        for t in n["spec"].get("taints", [])) for n in nodes):
+                return
+            spec = json.loads(await self._kubectl("get", "deployment", deployment, "-o", "json",
+                                                  timeout_s=5))["spec"]["template"]["spec"]
+            if spec.get("nodeName") or any(t.get("key") in (None, "", key) and
+                                           t.get("effect") in (None, "", "NoSchedule")
+                                           for t in spec.get("tolerations", [])):
+                return
+        except (RuntimeError, OSError, subprocess.TimeoutExpired, KeyError, ValueError, TypeError):
+            # Node listing may be unavailable to a namespace-only service account.
+            return
+        raise RuntimeError("Kubernetes cannot schedule this model because all nodes report DiskPressure. "
+                           "Free cluster disk space or load the assigned Docker endpoint.")
 
     async def _deployment_available(self, deployment: str) -> bool:
         try:

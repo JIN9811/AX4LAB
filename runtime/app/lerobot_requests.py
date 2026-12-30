@@ -149,6 +149,7 @@ class LeRobotAPIRequest(BaseModel):
     rollout_temporal_ensemble: bool = True
     rollout_temporal_ensemble_coeff: float = 0.01
     rollout_inference_type: str = ""
+    rollout_remote_endpoint_id: str = ""
     rollout_rtc_execution_horizon: int | None = None
     rollout_rtc_max_guidance_weight: float | None = None
     rollout_action_queue_size_to_get_new_actions: int | None = None
@@ -159,6 +160,7 @@ class LeRobotAPIRequest(BaseModel):
     resume: bool = False
     push_to_hub: bool = False
     tts_engine: str = ""
+    recording_voice_cues: bool = False
     tts_rate: int | None = None
     tts_voice: str = ""
     confirm_live_execute: bool = False

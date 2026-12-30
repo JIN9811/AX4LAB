@@ -1,22 +1,23 @@
 """Endpoint-only access to the existing task, vision and workcell owners."""
 import asyncio
 import re
+import subprocess
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from . import task_console, saved_runs
 from .console_transport import ConsoleTransport
-from .workcell_alignment import router as alignment_router
+from .workcell_alignment import alignment_scene, router as alignment_router
 
 router = APIRouter(prefix='/api/manipulation', tags=['Manipulation Bridge'])
 _ID = r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}'
 _ROUTES = {
     'GET': [r'status', r'connector', r'catalog', r'states', r'trajectories', r'tasks', rf'tasks/{_ID}(?:/xml)?',
             r'runs', rf'runs/{_ID}', r'mtc/(?:status|recovery|transfer-graph)', r'recovery',
-            r'grasp/(?:cameras|models/status|stls)', r'teaching/status'],
-    'POST': [r'runs', rf'runs/{_ID}/(?:pause|resume|cancel|resolve)', rf'tasks/{_ID}/(?:archive|restore)',
-             r'validate', r'import', r'mtc/(?:recover|reconnect)', r'target/reconnect', r'recovery/(?:start|cancel)',
+            r'grasp/(?:cameras|models/status|stls)', r'teaching/status', r'vla/options', r'skills'],
+    'POST': [r'runs', rf'runs/{_ID}/(?:pause|resume|cancel|resolve|instruction)', r'tasks/projects', rf'tasks/{_ID}/(?:archive|restore)',
+             r'validate', r'import', r'mtc/(?:recover|reconnect)', r'target/reconnect', r'recovery/(?:start|cancel)', r'skills',
              r'grasp/specimen/reset', r'grasp/stls', rf'grasp/stls/{_ID}/apply',
              rf'grasp/models/(?:{_ID}/)?(?:load|unload|backend)', r'teaching/(?:pose|trajectory)'],
     'PUT': [rf'tasks/{_ID}'],
@@ -43,6 +44,18 @@ async def capabilities():
 @router.get('/services')
 async def services():
     return await asyncio.to_thread(_provider().service_status)
+
+
+@router.post('/workcell/isaac-lab', dependencies=[Depends(task_console._local_operator)])
+async def export_isaac_lab():
+    """Pin the current layout and bed poses. The caller cannot supply commands or paths."""
+    snapshot = await alignment_scene()
+    try:
+        return await asyncio.to_thread(_provider().export_isaac_lab, snapshot)
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(504, 'Isaac Lab scene export timed out.') from exc
+    except (ValueError, OSError) as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 class CANOn(BaseModel):
@@ -103,7 +116,8 @@ async def service_action(service_id: str, action: str, request: Request):
     payload = await request.json()
     if not isinstance(payload, dict):
         raise HTTPException(422, 'Expected an object')
-    cell, entry = task_console._reserve("rs.service.start") if action == "start" else (None, None)
+    cell, entry = (await task_console.reserve_after_run(ConsoleTransport(_client), "rs.service.start")
+                   if action == "start" else (None, None))
     try:
         result = await asyncio.to_thread(_provider().service_action, service_id, action, payload)
     except ValueError as exc:

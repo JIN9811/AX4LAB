@@ -22,7 +22,10 @@ def following_transfer(task, node_id):
                 p, q = current.get('params', {}), following.get('params', {})
                 if (current['type'] == following['type'] == 'MtcTransfer'
                         and p.get('destination') == 'held_home' and q.get('source') == 'held'
-                        and q.get('mtc', {}).get('grasp_profile') == 'weigh_transfer'
+                        and (q.get('mtc', {}).get('grasp_profile') == 'weigh_transfer'
+                             or (q.get('mtc', {}).get('grasp_profile') == 'held_place'
+                                 and p.get('source') == 'utm_platen' and not p.get('through_home_to')
+                                 and q.get('destination') == 'printer_' + q.get('arm', '')))
                         and p.get('arm') in ('auto', q.get('arm'))
                         and p.get('operation') == q.get('operation')):
                     return copy.deepcopy(following)

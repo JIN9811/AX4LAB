@@ -1,4 +1,4 @@
-import {stageClipboard,groupStages,pasteStages} from '../selection';
+import {stageClipboard,pasteStages} from '../selection';
 import {useSelection,SelectionBar} from './SelectionTools';
 import {sameNodeView,edgeState} from '../canvasPresentation';
 import {memo,useCallback,useEffect,useMemo,useRef,useState} from 'react';
@@ -58,6 +58,7 @@ export default function MtcTaskCanvas({spec,rootSpec=spec,path=[],owner=null,bre
   const reportById=new Map((adapter?.reports??[]).map(stage=>[stage.id,stage]));
   const statusOf=id=>{
    const report=reportById.get(id);
+   if(adapter?.running?.some(stage=>stage.id===id&&stage.branch===report?.parent))return 'RUNNING';
    if(report?.solved!==true)return 'CONFIGURED';
    return adapter?.phase&&report.phase?.toUpperCase()===adapter.phase?'RUNNING':'PLANNED';
   };
@@ -80,7 +81,6 @@ export default function MtcTaskCanvas({spec,rootSpec=spec,path=[],owner=null,bre
  const multi=useSelection({nodes,selected:selection?.kind==='stage'?selection.id:null,busy,kind:adapter?'transfer':'stages',
   copy:ids=>adapter?adapter.copy(ids,owner):stageClipboard(spec,ids),
   paste:(clip,id)=>onEdit(adapter?{type:'paste',id,clip}:pasteStages(rootSpec,spec,owner,path,clip)),
-  group:adapter||!serial?null:ids=>onEdit(groupStages(rootSpec,spec,owner,path,ids)),
   align:positions=>adapter?.localLayout?setDragPositions(old=>({...old,...positions})):onEdit({type:'positions',positions}),
  });
  const selectStage=(id,reveal=false)=>{onSelect({kind:'stage',id});if(reveal)onRevealInspector();};

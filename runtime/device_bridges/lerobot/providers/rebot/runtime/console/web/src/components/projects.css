@@ -1,0 +1,67 @@
+.library .task-projects-heading { margin-bottom: 5px; }
+.task-projects-heading > div, .project-head, .project-selection {
+ display: flex; align-items: center; gap: 3px;
+}
+.library button.project-icon, .project-head .project-toggle {
+ padding: 0; min-width: 0; min-height: 0; background: transparent;
+ box-shadow: none; border: 0; border-radius: 5px;
+}
+.library .project-icon {
+ flex: none; width: 28px; height: 28px; color: var(--ax-muted);
+}
+.library .task-projects-heading .project-icon { width: 31px; height: 31px; }
+.library button.project-icon:hover:enabled, .project-toggle:hover:enabled {
+ background: var(--ax-soft); color: var(--ax-action);
+}
+.library .task-list.project-tree {
+ max-height: clamp(140px, 32vh, 355px);
+ padding-right: 2px; overscroll-behavior: contain;
+}
+.project-group { margin: 1px 0 2px; }
+.project-head .project-toggle {
+ flex: 1; justify-content: start; padding: 0 4px; gap: 7px; height: 33px; font-size: 13px;
+}
+.project-toggle span {
+ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-weight: 500;
+}
+.project-toggle svg { color: var(--ax-muted); flex: none; }
+.project-toggle svg:nth-child(2) { color: var(--ax-action); }
+.project-toggle small { margin-left: auto; font-size: 11px; color: var(--ax-muted); }
+.project-group.current .project-toggle { color: var(--ax-hover); }
+.project-group.drop > .project-head {
+ background: var(--ax-selected); border-radius: 6px; outline: 1px solid var(--ax-active-line); outline-offset: -1px;
+}
+.project-children { margin: 0 0 4px 10px; padding-left: 6px; border-left: 1px solid var(--ax-line); }
+.project-task { position: relative; }
+.library .project-task > .task-row {
+ padding: 6px 29px 6px 7px; gap: 7px; min-height: 32px; margin: 1px 0; white-space: normal;
+}
+.library .project-task > .task-row span { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.library button.project-icon.move-one { position: absolute; top: 50%; right: 1px; transform: translateY(-50%); }
+.project-task:not(:hover,:focus-within) .move-one { opacity: 0; }
+.project-checklist {
+ max-height: min(36dvh, 335px); overflow-y: auto; overscroll-behavior: contain;
+ border: 1px solid var(--ax-line); border-radius: 6px;
+}
+.project-checklist label {
+ display: grid; grid-template-columns: 16px 1fr minmax(0, 30%); gap: 12px;
+ padding: 10px 12px; align-items: center; font-size: 13px; cursor: pointer; overflow-wrap: anywhere;
+}
+.project-checklist input[type=checkbox] { margin: 0; width: 15px; height: 15px; min-height: 0; padding: 0; }
+.project-checklist label:hover { background: var(--ax-soft); }
+.project-checklist label:has(input:checked) { background: var(--ax-selected); }
+.project-checklist small { text-align: right; color: var(--ax-muted); }
+.project-selection { gap: 10px; margin-bottom: 10px; }
+.project-selection .search-box { margin: 0; flex: 1; min-width: 0; }
+.project-form .project-remove { color: var(--ax-error); margin-right: auto; }
+.project-form { overflow-wrap: anywhere; }
+@media (hover:none) {
+ .project-task:not(:hover,:focus-within) .move-one { opacity: 1; }
+}
+@media (max-height:740px) {
+ .library .task-list.project-tree { max-height: 25vh; }
+}
+@media (max-width:540px) {
+ .project-checklist label { gap: 7px; padding: 8px; }
+ .project-form footer button { padding-inline: 9px; }
+}

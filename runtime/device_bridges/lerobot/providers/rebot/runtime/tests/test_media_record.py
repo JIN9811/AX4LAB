@@ -131,3 +131,74 @@ def test_empty_save_rejected_without_poisoning_dataset(tmp_path):
         assert not r.status()['fatal']
         assert r.status()['state']=='recording'
     finally:r.close()
+
+
+def test_slow_image_can_overlap_next_sample_but_not_commit(tmp_path):
+    from types import SimpleNamespace
+    from rebot_vr_mock.media_record import CheckedDataset
+    first, second, release = threading.Event(), threading.Event(), threading.Event()
+    class Dataset(Writer):
+        def add_frame(self, frame):
+            self.writer.image_writer.save_image(None, len(self.frames))
+            self.frames.append(frame)
+        def save_episode(self, **kwargs):
+            assert release.is_set()
+            super().save_episode(**kwargs)
+        def finalize(self):
+            self.writer.image_writer.stop()
+    def write(_, index, level):
+        if index == 0:
+            first.set()
+            assert release.wait(3)
+        else:
+            second.set()
+    data = Dataset()
+    data.writer = SimpleNamespace()
+    dataset = CheckedDataset(data)
+    dataset.images._write = write
+    r = Recorder({}, tmp_path, factory=lambda **k: dataset)
+    try:
+        r.start('overlap')
+        wait_state(r, 'recording')
+        r.submit({'observation.sample_time': np.array([1.])})
+        assert first.wait(1)
+        r.submit({'observation.sample_time': np.array([1.033])})
+        assert second.wait(1)
+        r.save()
+        assert data.saved == 0
+        release.set()
+        wait_state(r, 'idle')
+        assert data.saved == 1
+    finally:
+        release.set()
+        r.close()
+
+
+def test_last_image_failure_before_commit_allows_discard(tmp_path):
+    from types import SimpleNamespace
+    from rebot_vr_mock.media_record import CheckedDataset
+    class Dataset(Writer):
+        def add_frame(self, frame):
+            self.writer.image_writer.save_image(None, 'last')
+        def finalize(self):
+            self.writer.image_writer.stop()
+    def fail(*args):
+        raise OSError('temporary image write failed')
+    data = Dataset()
+    data.writer = SimpleNamespace()
+    dataset = CheckedDataset(data)
+    dataset.images._write = fail
+    r = Recorder({}, tmp_path, factory=lambda **k: dataset)
+    try:
+        r.start('write error')
+        wait_state(r, 'recording')
+        r.submit({'observation.sample_time': np.array([1.])})
+        r.save()
+        wait_state(r, 'failed')
+        assert not r.status()['fatal'] and data.saved == 0
+        assert 'temporary image write failed' in r.status()['error']
+        r.discard()
+        wait_state(r, 'idle')
+        assert data.cleared == 1 and not dataset.images.pending
+    finally:
+        r.close()

@@ -1,6 +1,8 @@
 """Physical MoveIt execution contracts, separate from virtual JTC success."""
 import math
 
+DEFAULT_GOAL_TOLERANCE_RAD = math.radians(5.)
+
 def validate_start(names, first, held, tolerance=1e-4):
     if not names or len(names)!=len(first) or len(set(names))!=len(names):
         raise ValueError('Incomplete trajectory start')

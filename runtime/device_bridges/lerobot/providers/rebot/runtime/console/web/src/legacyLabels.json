@@ -1,4 +1,7 @@
 {
+  "빈 왼팔 홈 복귀": "Left arm · Return HOME empty",
+  "왼팔 HOME": "Left arm HOME",
+  "빈손일 때만 왼팔을 저장된 HOME으로 복귀합니다. 집게 목표와 오른팔 자세를 유지합니다.": "Return the left arm to its saved HOME pose when empty. Keep the gripper target and right arm pose.",
   "D405 · 베드 정면 관측": "D405 · Inspect the bed",
   "D405 시야 기준 오른팔 자세": "Right arm observation pose (D405)",
   "D405 시야 기준 왼팔 자세": "Left arm observation pose (D405)",

@@ -34,6 +34,7 @@ from utils.specimen_placement import normalize_placement
 PRINT_PROFILE_PATH = resolve_path("memory/printer_profile.json")
 
 PRINT_START_DEFAULTS = {
+    "preserve_purge_line": False,
     "start_point_prime_enabled": True,
     "early_layer_speed_limit_enabled": True,
     "early_layer_z_speed_limit_enabled": True,
@@ -51,6 +52,7 @@ def normalize_print_start_settings(raw: dict[str, Any]) -> dict[str, float | boo
     # X2D machine profile: max X/Y = 1000 mm/s, max Z = 20 mm/s.
     result = {key: _clean_bool(raw.get(key), True) for key in
               ("start_point_prime_enabled", "early_layer_speed_limit_enabled", "early_layer_z_speed_limit_enabled")}
+    result["preserve_purge_line"] = _clean_bool(raw.get("preserve_purge_line"), False)
     for key, (low, high) in limits.items():
         try:
             value = float(raw.get(key, PRINT_START_DEFAULTS[key]))

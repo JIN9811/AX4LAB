@@ -56,8 +56,8 @@ from typing import Any
 from urllib.parse import quote, urlparse
 
 from device_bridges.printer_fleet.providers.bambu_autoejection import (
-    PARK_MARKER, SCHEMA_MARKER, BambuGcodeAutoejectionPatcher, BambuGcodeAutoejectionValidator,
-    extract_object_bounds_mm,
+    PARK_MARKER, PURGE_TRIAL, SCHEMA_MARKER, BambuGcodeAutoejectionPatcher, BambuGcodeAutoejectionValidator, purge_trial_lift,
+    extract_object_bounds_mm, purge_start_options,
 )
 
 try:  # Optional until dependencies are installed in downstream deployments.
@@ -874,9 +874,12 @@ class BambuStudioSlicerRunner:
 
     def _print_start_settings(self) -> dict[str, float | bool]:
         path = self.memory_root / "printer_profile.json"
-        if path.exists():
-            return normalize_print_start_settings(load_print_profile(path))
-        return normalize_print_start_settings({"start_point_prime_mm": self.config.start_point_prime_mm})
+        saved = load_print_profile(path) if path.exists() else {"start_point_prime_mm": self.config.start_point_prime_mm}
+        settings = normalize_print_start_settings({**saved, **getattr(self, "run_profile", {})})
+        # Keep the original settings snapshot format for legacy jobs.
+        if not settings["preserve_purge_line"]:
+            settings.pop("preserve_purge_line")
+        return settings
 
     def _postprocess_front_test_line_artifact(self, artifact_path: Path, *, print_start_settings: dict[str, float | bool] | None = None) -> dict[str, Any]:
         settings = print_start_settings or self._print_start_settings()
@@ -896,9 +899,9 @@ class BambuStudioSlicerRunner:
                 "removed": removed > 0,
                 "removed_blocks": removed,
                 "artifact_type": "gcode",
-                "policy": "remove_front_build_plate_test_line_only",
+                "policy": "preserve_purge_line" if settings.get("preserve_purge_line") else "remove_front_build_plate_test_line_only",
             }
-        return {"ok": True, "removed": False, "reason": "unsupported_artifact_type", "policy": "remove_front_build_plate_test_line_only"}
+        return {"ok": True, "removed": False, "reason": "unsupported_artifact_type", "policy": "preserve_purge_line" if settings.get("preserve_purge_line") else "remove_front_build_plate_test_line_only"}
 
     def _postprocess_front_test_line_3mf(self, artifact_path: Path, *, print_start_settings: dict[str, float | bool] | None = None) -> dict[str, Any]:
         settings = print_start_settings or self._print_start_settings()
@@ -906,7 +909,7 @@ class BambuStudioSlicerRunner:
             with zipfile.ZipFile(artifact_path, "r") as src_zip:
                 entries = [(info, src_zip.read(info.filename)) for info in src_zip.infolist()]
         except (OSError, zipfile.BadZipFile) as exc:
-            return {"ok": True, "removed": False, "reason": "not_a_readable_gcode_3mf", "error": str(exc), "policy": "remove_front_build_plate_test_line_only"}
+            return {"ok": True, "removed": False, "reason": "not_a_readable_gcode_3mf", "error": str(exc), "policy": "preserve_purge_line" if settings.get("preserve_purge_line") else "remove_front_build_plate_test_line_only"}
 
         removed_total = 0
         patched_entries: dict[str, bytes] = {}
@@ -933,7 +936,7 @@ class BambuStudioSlicerRunner:
                 "removed": False,
                 "removed_blocks": 0,
                 "artifact_type": "gcode_3mf",
-                "policy": "remove_front_build_plate_test_line_only",
+                "policy": "preserve_purge_line" if settings.get("preserve_purge_line") else "remove_front_build_plate_test_line_only",
             }
 
         tmp_path = artifact_path.with_suffix(artifact_path.suffix + ".tmp")
@@ -955,11 +958,11 @@ class BambuStudioSlicerRunner:
         tmp_path.replace(artifact_path)
         return {
             "ok": True,
-            "removed": True,
+            "removed": removed_total > 0,
             "removed_blocks": removed_total,
             "artifact_type": "gcode_3mf",
             "plate_gcode_entries": sorted(patched_entries),
-            "policy": "remove_front_build_plate_test_line_only",
+            "policy": "preserve_purge_line" if settings.get("preserve_purge_line") else "remove_front_build_plate_test_line_only",
         }
 
     @staticmethod
@@ -967,7 +970,7 @@ class BambuStudioSlicerRunner:
         return bool(re.fullmatch(r"Metadata/plate_\d+\.gcode", str(name)))
 
     @staticmethod
-    def _remove_front_test_line_from_gcode(gcode: str, *, start_point_prime_mm: float = 0.1, early_layer_speed_mm_s: float = 50.0, early_layer_z_speed_mm_s: float = 5.0, early_layer_speed_limit_enabled: bool = True, start_point_prime_enabled: bool = True, early_layer_z_speed_limit_enabled: bool = True) -> tuple[str, int]:
+    def _remove_front_test_line_from_gcode(gcode: str, *, preserve_purge_line: bool = False, start_point_prime_mm: float = 0.1, early_layer_speed_mm_s: float = 50.0, early_layer_z_speed_mm_s: float = 5.0, early_layer_speed_limit_enabled: bool = True, start_point_prime_enabled: bool = True, early_layer_z_speed_limit_enabled: bool = True) -> tuple[str, int]:
         if not 0 <= start_point_prime_mm < float("inf"):
             raise ValueError("start-point prime must be a finite, nonnegative filament length")
         lines = str(gcode or "").splitlines(keepends=True)
@@ -977,7 +980,7 @@ class BambuStudioSlicerRunner:
         skipping = False
         removed_blocks = 0
         for line in lines:
-            if not skipping and BambuStudioSlicerRunner._is_front_test_line_start(line):
+            if not preserve_purge_line and not skipping and BambuStudioSlicerRunner._is_front_test_line_start(line):
                 skipping = True
                 block = []
                 removed_blocks += 1
@@ -1377,6 +1380,7 @@ class AutoEjectionConfig:
     sweep_speed_mm_min: int = 6000
     post_print_action: str = ""
     ejection_bed_c: int = 40
+    monitored_park: bool = False
 
     @property
     def finish_action(self) -> str:
@@ -1393,6 +1397,7 @@ class AutoEjectionConfig:
             enabled=action == "auto_eject" if action else _as_bool(raw.get("enabled"), False),
             post_print_action=action,
             ejection_bed_c=int(target) if action == "auto_eject" else 40,
+            monitored_park=action == "lower_bed" and _as_bool(raw.get("monitored_park"), False),
             provider="bambu_gcode_patch" if action in {"lower_bed", "default"} else str(raw.get("provider") or "none"),
             verified_routine_id=str(raw.get("verified_routine_id", "") or ""),
             pre_eject_vision_profile=str(raw.get("pre_eject_vision_profile", "") or ""),
@@ -1425,6 +1430,7 @@ class AutoEjectionConfig:
             "verified_routine_id": self.verified_routine_id,
             "post_print_action": self.post_print_action,
             "ejection_bed_c": self.ejection_bed_c,
+            "monitored_park": self.monitored_park,
             "pre_eject_vision_profile": self.pre_eject_vision_profile,
             "post_eject_vision_profile": self.post_eject_vision_profile,
             "require_verified_routine": self.require_verified_routine,
@@ -1495,6 +1501,7 @@ class AutoEjectionConfig:
             "native_gcode_patch": native_gcode_patch,
             "post_print_action": self.finish_action,
             "ejection_bed_c": self.ejection_bed_c if requested and native_gcode_patch else None,
+            "monitored_park": self.monitored_park,
             "retained_on_bed": retained,
             "status": "configured" if configured or retained else ("not_configured" if not requested else "blocked"),
             "can_run_test": bool(configured),
@@ -3452,6 +3459,7 @@ class PrinterDeviceBridgeManager:
         self.live_probe = BambuLiveProbe(config)
         self.mqtt_client = BambuMqttReportClient(config)
         self._direct_observations = {}  # Shared only with bound copies of this manager.
+        self._park_cooling = {}
         self.ftps_client = BambuFtpsClient(config)
         self.video_client = BambuVideoStreamClient(config)
 
@@ -3623,6 +3631,9 @@ class PrinterDeviceBridgeManager:
         if not patch.get("ok") or not patch.get("post_print_action"):
             return {}
         receipt = {key: patch.get(key) for key in ("post_print_action", "ejection_bed_c", "park_z_mm")}
+        validation = patch.get("validation") or {}
+        if validation.get("monitored_park"):
+            receipt.update(monitored_park=True, park_bed_c=validation["park_bed_c"])
         if patch.get("existing_specimen") is True:
             receipt.update(existing_specimen=True, print_body_skipped=True, home_before_lower=patch["home_before_lower"])
         return receipt
@@ -3708,6 +3719,7 @@ class PrinterDeviceBridgeManager:
         run_id: str = "",
         validate_only: bool = False,
         finish_config: AutoEjectionConfig | None = None,
+        monitored_park: bool = False,
     ) -> dict[str, Any]:
         """Patch or validate a Bambu sliced artifact with native G-code autoejection, without publishing."""
         profile, reason = self.fleet_selection()
@@ -3755,6 +3767,7 @@ class PrinterDeviceBridgeManager:
         patcher = BambuGcodeAutoejectionPatcher(
             output_dir=self.artifact_root / "bambu_autoejection",
             post_print_action=config.finish_action,
+            monitored_park=monitored_park,
             bed_cooldown_c=config.ejection_bed_c,
             z_push_offset_mm=float(native_params.get("z_push_offset_mm") or 15.0),
             push_lane_offset_mm=float(native_params.get("push_lane_offset_mm") or 30.0),
@@ -4102,6 +4115,8 @@ class PrinterDeviceBridgeManager:
                 if config.enabled and not scoped._should_patch_bambu_native_autoejection_for_prepare(normalized, config):
                     raise ValueError("The existing print plan does not allow native ejection")
                 scoped._run_finish = config
+                if "monitored_park" in finish:
+                    normalized["monitored_park"] = config.monitored_park
         return scoped._prepare_bambu(profile, normalized, selection_reason=reason)
 
     def _prepare_existing_specimen(self, profile, payload, reason):
@@ -4421,6 +4436,10 @@ class PrinterDeviceBridgeManager:
             failure = str(mqtt_snapshot.get("failure_code") or "BAMBU_MQTT_REPORT_UNAVAILABLE") if not mqtt_snapshot.get("ok") else ""
             if not failure and device_error not in {"0", "0x0", "0x00000000"}:
                 failure = "BAMBU_DEVICE_ERROR"
+            if str(normalized_report.get("state", "")).upper() in {"PAUSE", "PAUSED"}:
+                from .park_cooling import managed_hold
+                if managed_hold(self, mqtt_snapshot_kwargs, mqtt_snapshot, normalized_report):
+                    result["park_cooling_active"] = True
             result.pop("autoejection", None)
             result.update({
                 "ok": not bool(failure), "status": "COMMUNICATION_READY" if not failure else "DEVICE_HEALTH_FAILED",
@@ -4587,6 +4606,10 @@ class PrinterDeviceBridgeManager:
                 artifact_path = Path(str(autoejection_patch.get("patched_artifact_path")))
                 expected_artifact_sha256 = str(autoejection_patch.get("patched_sha256") or "")
                 ejection_only_project_file = bool(autoejection_patch.get("schema") == "bambu_ejection_only_project_file.v1")
+                if autoejection_patch.get("purge_only"):
+                    # Apply defaults only to the validated zero-layer plate. Keep explicit print options.
+                    options = payload.get("print") if isinstance(payload.get("print"), dict) else {}
+                    payload = {**payload, "print": {**purge_start_options(), **options}}
             else:
                 artifact_gate_ready = False
                 gate_ready = False
@@ -4769,6 +4792,14 @@ class PrinterDeviceBridgeManager:
                 result.update(published=bool(print_result.get("published")), will_publish=bool(print_result.get("will_publish")))
             if print_result.get("published") and not ejection_only_project_file:
                 print_result.update(self._finish_receipt(autoejection_patch))
+                check = autoejection_patch.get("validation") or {}
+                if (check.get("monitored_park") and print_result.get("post_print_action") == "lower_bed"
+                        and not self._should_stop_after_bambu_start(payload)):
+                    from .park_cooling import start_cooling
+                    print_result["park_cooling"] = start_cooling(
+                        self, profile.profile_id, print_result.get("post_publish_status") or {},
+                        connection=connection, raw_connection=raw_connection, raw_auth=raw_auth,
+                    )
                 if retained_trial:
                     print_result.update(support_free_trial=retained_trial, print_body_skipped=False)
                 if print_result.get("post_print_action") in {"default", "lower_bed"}:
@@ -5178,7 +5209,8 @@ class PrinterDeviceBridgeManager:
         if finish.finish_action == "default":
             return self.patch_bambu_autoejection_artifact(
                 source_path=artifact_path, plate_id=plate_id, finish_config=finish, run_id=str(payload.get("run_id") or ""))
-        source_bounds = self._bambu_actual_artifact_object_bounds(artifact_path=artifact_path, plate_id=plate_id)
+        source_bounds = self._bambu_actual_artifact_object_bounds(
+            artifact_path=artifact_path, plate_id=plate_id, allow_purge_trial=finish.finish_action == "lower_bed")
         if not source_bounds.get("ok"):
             return {
                 "ok": False,
@@ -5202,9 +5234,11 @@ class PrinterDeviceBridgeManager:
                     self._test_mode_installed_printer_check(payload),
                 ),
             )
-        return self.patch_bambu_autoejection_artifact(
+        patch = self.patch_bambu_autoejection_artifact(
             source_path=artifact_path,
             finish_config=finish,
+            monitored_park=(finish.finish_action == "lower_bed"
+                            and payload.get("monitored_park", finish.monitored_park) is True),
             specimen_id=str(payload.get("specimen_id") or ejection_payload.get("specimen_id") or "bambu-specimen"),
             position=str(ejection_payload.get("position") or ejection_payload.get("push_direction") or ""),
             plate_id=int(plate_id),
@@ -5212,6 +5246,17 @@ class PrinterDeviceBridgeManager:
             run_id=str(payload.get("run_id") or ""),
             validate_only=False,
         )
+        if source_bounds.get("purge_only") and patch.get("ok"):
+            return {**patch, "purge_only": True}
+        return patch
+
+    def wait_for_monitored_park(self, profile_id: str, timeout: float | None = None):
+        """Keep a standalone launcher alive until its cooling worker exits."""
+        worker = self._park_cooling.get(profile_id)
+        if worker is None:
+            return {"status": "not_started"}
+        worker.join(timeout)
+        return dict(worker.receipt)
 
     def _should_publish_bambu_start(self, payload: dict[str, Any]) -> bool:
         print_payload = payload.get("print") if isinstance(payload.get("print"), dict) else {}
@@ -5613,6 +5658,15 @@ class PrinterDeviceBridgeManager:
             health = normalized_report.get("health") or {}
             control = normalized_report.get("control") or {}
             err2 = health.get("err2") or {}
+            # X2D retains "failed to download task" on all three job fields.
+            # The previous file never started. Allow a new delivery only
+            # when the controller itself reports no fault.
+            if (state == "FAILED" and control.get("print_error") == 0x0500403F
+                    and health.get("error") == err2.get("err_code") == "1C0500403F"
+                    and control.get("mc_error") in (0, "0")
+                    and control.get("mc_print_error_code") in (0, "0")
+                    and 0 <= ((normalized_report.get("job") or {}).get("prepare_percent") or 0) < 100):
+                return True
             errors = (
                 health.get("error"), err2.get("err_code"),
                 control.get("mc_print_error_code"), control.get("mc_error"),
@@ -5818,6 +5872,7 @@ class PrinterDeviceBridgeManager:
 
     def _bambu_actual_artifact_object_bounds(
         self, *, artifact_path: Path | None, plate_id: int = 1, check_finish: str = "", temperature: int = 40,
+        allow_purge_trial: bool = False,
     ) -> dict[str, Any]:
         if artifact_path is None:
             return {
@@ -5869,6 +5924,11 @@ class PrinterDeviceBridgeManager:
                 gcode_text, post_print_action=check_finish, bed_cooldown_c=temperature)
             if not validation["ok"]:
                 return {"ok": False, "failure_code": "BAMBU_POST_PRINT_ACTION_MISMATCH", "validation": validation}
+        if (allow_purge_trial or check_finish == "lower_bed") and PURGE_TRIAL in gcode_text:
+            body, sep, _ = gcode_text.partition("\n;======== X2D end gcode ==========\n")
+            if sep and purge_trial_lift(body.splitlines()) is not None:
+                return {"ok": True, "purge_only": True, "validated_sha256": digest, "source_path": str(source)}
+            return {"ok": False, "failure_code": "BAMBU_PURGE_TRIAL_INVALID"}
         bounds = extract_object_bounds_mm(gcode_text)
         if bounds.get("source") != "extrusion_moves" or not all(
             isinstance(bounds.get(key), (int, float)) for key in ("center_x_mm", "center_y_mm", "max_z")

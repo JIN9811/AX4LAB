@@ -59,3 +59,55 @@ def test_filter_accepts_low_approach_supported_by_native_search():
     assert scale_transfer_supported(*args)
     args[4]=replace(args[4],ceiling=.055)
     assert not scale_transfer_supported(*args)
+
+
+@pytest.mark.parametrize('side', ['left','right'])
+def test_nearby_printer_adds_clearance_about_pan_center_without_losing_other_headings(side):
+    args = captured(side, 4.4)
+    kw = dict(aligned_placements=True, scale_entry_search=True)
+    original, _ = scale_transfer_candidates(*args, **kw)
+    expanded, _ = scale_transfer_candidates(*args, **kw, scale_clearance_yaw_deg=-5.)
+    def headings(items):
+        return {round(degrees(atan2(p[1,0],p[0,0])), 2) for p in (c['scale_place'] for c in items)}
+    assert headings(expanded) == headings(original) | {-5.}
+    for c in expanded:
+        np.testing.assert_allclose(c['scale_place'][:2,3], [args[3].x,args[3].y])
+        np.testing.assert_allclose(c['scale_regrasp'], c['scale_place'])
+        np.testing.assert_allclose(c['scale_retreat'][2,3]-c['scale_place'][2,3], .010)
+
+
+@pytest.mark.parametrize('side', ['left', 'right'])
+def test_open_jaw_clearance_keeps_registered_pan_and_center_candidates(side):
+    from dataclasses import replace
+    from scale_transfer_geometry import pan_clearance_offset
+    args = list(captured(side, 3.))
+    args[0][:2, 3] = 0.
+    pan = args[3] = replace(args[3], x=.73256, y=-.04416)
+    body = np.eye(4)
+    body[:2, :2] = [[0., 1.], [-1., 0.]]
+    body[:2, 3] = [.8442, -.30274]
+    assert pan_clearance_offset(replace(pan, y=0.), body) is None
+    kw = dict(aligned_placements=True, scale_entry_search=True)
+    orig, _ = scale_transfer_candidates(*args, **kw)
+    opts, detail = scale_transfer_candidates(*args, **kw, right_printer_body=body)
+    assert len(opts) > len(orig)
+    assert any(np.allclose(c['scale_place'], orig[0]['scale_place']) for c in opts)
+    c = opts[0]
+    np.testing.assert_allclose(c['scale_place'][:2, 3], [pan.x-.008, pan.y+.012])
+    for stage in ('scale_regrasp', 'scale_retreat', 'scale_hover', 'scale_carry'):
+        np.testing.assert_allclose(c[stage][:2, 3], c['scale_place'][:2, 3])
+    assert c['scale_place'][2, 3] == pytest.approx(orig[0]['scale_place'][2, 3])
+    assert detail[0]['scale']['object_settled'][2, 3] == pytest.approx(pan.z + args[2][2] / 2)
+
+
+def test_long_contact_shortens_reach_offset_to_keep_all_corners_on_pan():
+    from dataclasses import replace
+    args = list(captured('left', 2.))
+    args[2] = np.array([.05807, .05632, .05132])
+    args[3] = replace(args[3], x=.73256, y=-.04416)
+    body = np.eye(4)
+    body[:2, :2] = [[0., 1.], [-1., 0.]]
+    body[:2, 3] = [.8442, -.30274]
+    opts, _ = scale_transfer_candidates(*args, aligned_placements=True, scale_entry_search=True,
+                                        right_printer_body=body)
+    assert any(np.allclose(c['scale_place'][:2, 3], [.73256, -.03216]) for c in opts)

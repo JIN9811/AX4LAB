@@ -75,6 +75,14 @@ class CanPrecheckFailed(RuntimeError):
     """No planning command was dispatched by this start."""
 
 
+class FeedbackOnlyStart(RuntimeError):
+    """Startup stopped at the inhibited reader, before MoveIt or arming."""
+
+    def __init__(self, message, pid):
+        super().__init__(message)
+        self.pid = pid
+
+
 def in_ax4lab_service():
     try:
         unit=Path(Path('/proc/self/cgroup').read_text().strip()).name.lower()
@@ -311,8 +319,16 @@ class Manager:
 
     def prepare_snapshot(self):
         s=self.state(True)
-        # Start the MoveIt model from the same live joint source as the owner.
-        snapshot={side:dict(arm=dict(target=s['raw'][side][:6])) for side in ('left','right')}
+        # The live owner may be holding a slightly different angle under load.
+        # Include both in the launch envelope, never a previous session's file.
+        held=(s.get('last_submitted_arm_rad') or {}) if s.get('enabled') else {}
+        snapshot={}
+        for side in ('left','right'):
+            target=held.get(side)
+            if (side in (s.get('released_sides') or []) or not isinstance(target,(list,tuple))
+                    or len(target)!=6 or not all(math.isfinite(v) for v in target)):
+                target=s['raw'][side][:6]
+            snapshot[side]=dict(arm=dict(target=target))
         (ROOT/'.runtime/planning/recovery-hold.json').write_text(json.dumps(dict(arms=snapshot,timestamp=time.time()),indent=2))
         # The existing container can have a fixed rviz:=true launch command.
         # Refresh this per-start preference before launching its bind-mounted file.
@@ -466,14 +482,27 @@ class Manager:
                     if s.get('hold_requested') or not self.model_status()['valid']:self.rearm()
                 self.start_companions()
                 print('Planning ready; existing session reused. No trajectory executed.');return
-            s=self.settle_feedback(self.state(True))
-            self.check_feedback_errors(s)
-            if (s.get('pid')!=owners[0] or set(s.get('raw',{}))!={'left','right'}
-                    or any(s.get('tracking',{}).values()) or s.get('recovery',{}).get('busy')):
-                raise RuntimeError('Existing motor owner is not ready/idle; no second owner started')
-            print('Resuming startup with the existing motor owner.',flush=True)
-        else:
-            self.start_owner()
+        try:
+            if owners:
+                s=self.settle_feedback(self.state(True))
+                self.check_feedback_errors(s)
+                if (s.get('pid')!=owners[0] or set(s.get('raw',{}))!={'left','right'}
+                        or any(s.get('tracking',{}).values()) or s.get('recovery',{}).get('busy')):
+                    raise RuntimeError('Existing motor owner is not ready/idle; no second owner started')
+                print('Resuming startup with the existing motor owner.',flush=True)
+            else:
+                self.start_owner()
+        except RuntimeError as exc:
+            if str(exc).startswith('Motor feedback unavailable:') and not self.container_running():
+                state=self.state(True)
+                if (state.get('controller_running') and state.get('enabled') is False
+                        and set(state.get('released_sides',()))=={'left','right'}
+                        and state.get('off_unconfirmed')==[] and not state.get('fault')
+                        and state.get('tracking')=={'left':False,'right':False}
+                        and state.get('recovery',{}).get('busy') is False
+                        and state.get('feedback_errors') and self.owners()==[state.get('pid')]):
+                    raise FeedbackOnlyStart(str(exc),state['pid']) from exc
+            raise
         self.prepare_snapshot()
         print(run(['docker','start',NAME]),flush=True)
         self.service('ready')
@@ -531,10 +560,20 @@ class Manager:
         if not owners:
             if op=='torque-on':
                 raise RuntimeError('Start physical planning first to restore MIT HOLD')
+            if op=='reset-errors':
+                from src.rebot_vr_mock.rebot_vr_mock.teleop_reset import request_reset
+                result=request_reset(arm)
+                if result is not None:
+                    print(result)
+                    return None
             self.one_shot(op,arm)
             return None
         if len(owners)!=1:
             raise RuntimeError('Multiple motor owners found')
+        if op=='reset-errors':
+            snapshot=self.state()
+            if snapshot.get('pid')==owners[0] and snapshot.get('isolated_reset_side') in ('left','right'):
+                op='reset-hold'
         self.service(op,arm)
         # The service can return before the timer publishes the transition.
         # Wait only for telemetry. A missing frame must never repeat a command.
@@ -606,9 +645,31 @@ class Manager:
             restart_search_worker()
             print('Recovered idle search worker; region preserved; no robot movement',flush=True)
 
-    def rviz(self):
-        self.ensure_search()
+    def show_viewer(self):
         print(run([sys.executable,ROOT/'tools/grasp_search_cli.py','rviz'],timeout=65),flush=True)
+
+    def rviz(self):
+        if not self.container_running():
+            # Reopen a lost MoveIt window against the surviving feedback
+            # owner. Do not run start(), enable torque, or dispatch motion.
+            sample=self.state(True)
+            if (not sample.get('controller_running') or self.owners()!=[sample.get('pid')]
+                    or any(sample.get('tracking',{}).values()) or sample.get('local_trajectory')
+                    or set(sample.get('raw',{}))!={'left','right'}):
+                raise RuntimeError('Start planning first. No idle feedback owner is available.')
+            self.prepare_snapshot()
+            print(run(['docker','start',NAME]),flush=True)
+        explicit=getattr(self,'explicit_viewer',False)
+        if explicit:
+            self.show_viewer()
+        try:
+            self.ensure_search()
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            if not explicit or not self.container_running():
+                raise
+            print(f'Opening RViz with limited companion services: {exc}', file=sys.stderr,flush=True)
+        if not explicit:
+            self.show_viewer()
 
 
 def main():
@@ -641,6 +702,17 @@ def main():
     # Only log tailing is independent of the planning lifecycle.
     if a.action=='logs':
         return Manager().logs()
+    if a.action=='rviz':
+        m=Manager()
+        m.explicit_viewer=True
+        try:
+            with lifecycle_lock():
+                return m.rviz()
+        except BlockingIOError:
+            # Start may still be warming cameras. The viewer has its own
+            # process lock and needs only the MoveIt parameters.
+            wait_for(m.container_running,25)
+            return m.show_viewer()
     with lifecycle_lock():
         m=Manager()
         # Both the launch file and the companion process can open RViz.
@@ -655,6 +727,9 @@ def main():
             except CanPrecheckFailed as exc:
                 print('RS_CAN_PRECHECK_FAILED:', ' '.join(str(exc).splitlines()), file=sys.stderr)
                 raise SystemExit(2) from None
+            except FeedbackOnlyStart as exc:
+                print('RS_FEEDBACK_ONLY:',json.dumps(dict(pid=exc.pid,message=str(exc))),file=sys.stderr)
+                raise SystemExit(3) from None
         elif a.action.startswith('teach-'):m.teach(a.action,a.arm,a.name)
         elif a.action=='hold':m.service('hold')
         elif a.action=='resume':print(m.resume(), flush=True)

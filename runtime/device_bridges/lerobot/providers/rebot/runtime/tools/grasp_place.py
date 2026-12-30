@@ -76,8 +76,13 @@ class PlaceMixin:
         raise RuntimeError('No candidate has a complete carry/descent/retreat route')
     def released_scene(self,start,tcp,pan,*,scene_override=None):
         if scene_override is None:
-            req=GetPlanningScene.Request();req.components.components=1023
-            scene_override=self.pick_service(self.pick_scene,req).scene
+            # Reuse the native reader for a fresh diff, including the current ACM.
+            # Downloading all static meshes here stalled touchdown for seconds.
+            if callable(getattr(self, 'route_scene', None)):
+                scene_override=self.route_scene()
+            else:
+                req=GetPlanningScene.Request();req.components.components=1023
+                scene_override=self.pick_service(self.pick_scene,req).scene
         # Static printer/workcell meshes do not change when releasing a small
         # specimen. Copy the fields we edit, not every mesh vertex/triangle.
         scene=copy.copy(scene_override)

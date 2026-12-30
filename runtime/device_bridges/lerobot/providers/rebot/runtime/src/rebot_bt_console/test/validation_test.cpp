@@ -234,6 +234,8 @@ void test_native_spec() {
 int main() {
   test_native_spec();
   const auto wrap=[](const std::string& body){return "<root BTCPP_format=\"4\"><BehaviorTree ID=\"task\">"+body+"</BehaviorTree></root>";};
+  rebot_bt::validate_xml(wrap(R"(<MoveUntilContact name="probe" arm="left" source="world" destination="MoveUntilContact" operation="plan" mtc_spec="Az0_-9"/>)"),"task");
+  rebot_bt::validate_xml(wrap(R"(<ForceControlledMove name="stroke" arm="right" source="printer_right" destination="ForceControlledMove" operation="run" mtc_spec="Az0_-9"/>)"),"task");
   rebot_bt::validate_xml(wrap("<RebotWait name=\"wait\" seconds=\"0.2\"/>"),"task");
   rebot_bt::validate_xml(wrap("<ReplayTrajectory name=\"replay\" trajectory=\"recording-1\" speed=\"0.5\"/>"),"task");
   for(const std::string mode:{"", " gripper_mode=\"preserve\"", " gripper_mode=\"saved\""})
@@ -258,7 +260,23 @@ int main() {
     rebot_bt::validate_xml(wrap(R"(<MtcPrinterPick name="pick" arm="left" printer="printer_left" operation="plan" vision_backend=")"+backend+"\"/>"),"task");
   const auto printer_run=rebot_bt::validate_xml(wrap(R"(<MtcPrinterPick name="pick" arm="right" printer="printer_right" operation="run" task_id="task" revision="2"/>)"),"task",true);
   if(printer_run.plan_only())throw std::runtime_error("Physical printer pick cannot be classified as plan only");
+  const auto vla=[](const std::string& operation,const std::string& model,const std::string& instruction){
+    const auto value=Json{{"operation",operation},{"model",model},{"target","local"},
+                          {"task_instruction",instruction},{"duration_s",30}}.dump();
+    std::string key;
+    for(unsigned char byte:value){
+      constexpr char hex[]="0123456789abcdef";
+      key+=hex[byte>>4]; key+=hex[byte&15];
+    }
+    return std::string(R"(<VLA name="policy" vla_spec=")")+key+"\"/>";
+  };
+  rebot_bt::validate_xml(wrap(vla("load","model.safetensors","")), "task");
+  rebot_bt::validate_xml(wrap(vla("play","","pick {object}")), "task");
   const std::vector<std::string> invalid={
+    vla("load","",""),
+    vla("play",""," "),
+    vla("run_shell","","anything"),
+    R"(<VLA name="policy" vla_spec="zz"/>)",
     R"(<GraspModel name="model" operation="restart"/>)",
     R"(<GraspDetect name="detect" group="both_arms"/>)",
     R"(<GraspCandidate name="g" group="right_arm" velocity=".1" acceleration=".1" mode="pick"/>)",

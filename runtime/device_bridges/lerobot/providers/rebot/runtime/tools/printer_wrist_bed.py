@@ -26,8 +26,8 @@ from grasp_search_surfaces import BED_CENTER_Y, BED_SIZE, BED_ZERO_MM, PRINTERS,
 from rebot_vr_mock.grasp_geometry import CAMERA_SERIALS
 
 
-# The fixed X2D collision asset extends to -239.84 mm on the door side.
-FRONT_Y = -.240
+from printer_clearance import FRONT_Y
+
 TCP_STANDOFFS = (.075, .095, .068)
 TCP_HEIGHT_ABOVE_BED = .140
 OBSERVATION_CLEARANCE_M = .055
@@ -353,7 +353,7 @@ def exterior_scene(scene, layout):
     return scene
 
 
-def plan_observation(node, printer, *, root=ROOT, physical=True, scaling=None):
+def plan_observation(node, printer, *, root=ROOT, physical=True, scaling=None, alignment=False):
     """Plan both the exterior wrist view and its empty home return."""
     from grasp_mtc_bridge import _pose
     from graspnet_mtc_pick import plan_segments
@@ -364,6 +364,15 @@ def plan_observation(node, printer, *, root=ROOT, physical=True, scaling=None):
     _, joints = node.state(physical)
     node.pick_right = {name: value for name, value in joints.items() if name.startswith(other_arm(node)+'_')}
     cameras = camera_candidates(layout, printer, tcp_camera=node.tcp_camera)
+    if alignment:
+        # Aim at the center of both entrance uprights from the same nominal
+        # exterior optical pose for either printer, following its measured yaw.
+        body, height = _printer(layout, printer)
+        c, s = math.cos(math.radians(30.84)), math.sin(math.radians(30.84))
+        view = body @ np.array([[1.,0.,0.,0.], [0.,-s,c,-.425],
+                                [0.,-c,-s,height+.275], [0.,0.,0.,1.]])
+        _require_view(view, body, None, bed_height=height)
+        cameras = [view, *cameras]
     inverse_mount = np.linalg.inv(_rigid(node.tcp_camera))
     targets = [dict(index=i, target=_pose(camera @ inverse_mount)) for i, camera in enumerate(cameras)]
     node.phase = 'PRINTER_OBSERVATION_PLANNING'

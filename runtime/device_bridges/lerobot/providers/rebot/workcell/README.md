@@ -23,6 +23,16 @@ OPENBLAS_NUM_THREADS=1 python3 outputs/ax4lab-workcell/server.py --port 8795
 
 이 서버는 로봇·프린터·UTM에 명령을 보내지 않는다. 실행 중인 MoveIt에는 저장된 장비 배치를 자동 반영한다. 실물 이동 명령은 생성하지 않는다. `exports/workcell.urdf`는 새 환경을 생성할 때 사용하는 통합 모델이며 현재 제어기·IK·토크 파라미터는 변경하지 않는다.
 
+### Desk collision margin
+
+The tabletop and front foamboard have 10 mm of additional collision clearance toward the robot bench (desk local −Y and foamboard local −X). The margin leaves the visible front edges and rear faces in place. MoveIt and the GPU planner share the straight edge and apron boxes.
+
+### Printer desk height
+
+The left fingertip contacted the top at world Z 207.65 mm on 2026-12-29. The assembled model extends the four legs by 11.4 mm and keeps the feet at Z −551.77 mm. The 18 mm top ends at Z 207.63 mm. The apron reaches its underside at Z 189.63 mm.
+
+The D555 saw the white plane near Z 196.5 mm. The shared `equipment_offset_mm` of −11.4 mm relative to the raised top keeps the printer and scale origins at the original 748 mm local mounting height. This offset is already included in the layout transforms. The camera, wrist planner and placement routines consume these transforms directly. Registration uses the optical datum for the equipment, preserving individual trims and bed travel. This intentionally places the equipment bases within the raised desktop envelope. The bench and UTM remain independent.
+
 ## 배치 기준과 관측
 
 월드 원점: 목재 작업대 UTM 쪽 끝선의 중앙·상면. +X는 UTM 반대편, +Y는 테이블 왼쪽, +Z는 위.
@@ -30,13 +40,13 @@ OPENBLAS_NUM_THREADS=1 python3 outputs/ax4lab-workcell/server.py --port 8795
 | 항목 | 적용 | 근거 |
 |---|---|---|
 | 작업대 | 기존900×900mm, 상면Z0, 바닥Z−565mm | 기존 workcell 설정, 높이는 사진 추정 |
-| 새 책상 | 1600×600×748mm | 사용자 치수·제품 사진 |
+| Printer desk | 1600 × 600 × 759.4 mm | 748 mm original height plus 11.4 mm at the legs |
 | 책상 앞선 | X550mm | 900−사용자 겹침350 |
-| 책상 상면 | Z183mm | 748−565 |
+| Desk surface | Z 207.63 mm | 759.4 − 551.77 |
 | 책상 중심Y | −300mm | D555 근방 모서리Y≈+500mm에서 폭1600 적용, 추정 |
 | 프린터 | 양쪽 각1대, 전면 도어 제거, 개별 베드 높이 | 아래 D555 베드 보정 결과 |
 | 저울 | 기존 모델 그대로, 최신 본체 좌표는 layout.json | 초기 관측 후 아래 D555 위치 갱신으로 보정 |
-| 폼보드 | 두께5mm | 사용자 실측; 폭900·높이178mm는 사진 비례 추정 |
+| Front apron | 5 × 900 × 189.4 mm | Fixed bottom edge and flush joint under the top |
 
 D555 serial262522301213을 SDK로 직접 읽었다. 컬러896×504와 같은 프레임셋의 깊이·SDK XYZ를 저장했다. 목재 상면과 흰 상면의 평면 차이 약187.9mm, 목재 끝선 폭 약901.6mm. 모델 높이는 확인된 치수와 기존 작업대 기준을 유지하며 SDK 단일 시점의 수치를 정밀 실측으로 간주하지 않는다. `evidence/d555-measurement.json` 참조. 카메라 외부파라미터는 테이블 평면·수동 대응 끝선으로 추정했으며 완전한 hand-eye 보정이 아니다.
 

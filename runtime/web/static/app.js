@@ -977,21 +977,27 @@ function setModelActionDot(dot, state) {
 
 function renderModelStatuses(payload) {
   window.AX4LABModelCards?.render(payload?.registered_models || [], payload?.models || [],
-    payload?.local_roles || {}, {managedEnabled: Boolean(payload?.ok && payload?.enabled)});
+    payload?.local_roles || {}, {managedEnabled: Boolean(payload?.ok && payload?.enabled), pendingAction:payload?.pending_action});
 }
 
+let modelRefreshSequence = 0;
 async function refreshModelStatuses() {
+  const request = ++modelRefreshSequence;
   try {
     const res = await fetch("/api/runtime/models");
     const data = await res.json();
-    renderModelStatuses(data);
+    if (request === modelRefreshSequence) renderModelStatuses(data);
   } catch (err) {
-    renderModelStatuses({ ok: false, enabled: false, models: [] });
+    if (request === modelRefreshSequence && !setModelServingState.pending) {
+      renderModelStatuses({ ok: false, enabled: false, models: [] });
+    }
   }
 }
 
 async function setModelServingState(endpointId, action, button) {
-  if (!endpointId || !["load", "unload"].includes(action)) return;
+  if (setModelServingState.pending || !endpointId || !["load", "unload"].includes(action)) return;
+  setModelServingState.pending = true;
+  globalThis.AX4LABModelCards?.setPending?.(endpointId, action);
   const originalText = button ? button.textContent : "";
   if (button) {
     button.disabled = true;
@@ -1002,15 +1008,19 @@ async function setModelServingState(endpointId, action, button) {
     if (!result || result.ok !== true) {
       throw new Error(result?.message || result?.detail || `Model ${action} failed.`);
     }
-    await refreshModelStatuses();
-    await refreshState();
   } catch (err) {
-    window.alert(err?.message || `Model ${action} failed.`);
+    const message = err?.message || `Model ${action} failed.`;
+    if (globalThis.AX4LABModelCards?.setError) globalThis.AX4LABModelCards.setError(endpointId, message);
+    else window.alert(message);
   } finally {
+    setModelServingState.pending = false;
     if (button) {
       button.textContent = originalText;
       button.disabled = false;
     }
+    await refreshModelStatuses();
+    globalThis.AX4LABModelCards?.setPending?.(null);
+    await refreshState();
   }
 }
 
@@ -1077,7 +1087,7 @@ async function setApiKeyServingState(action, button) {
   const originalText = button ? button.textContent : "";
   if (button) {
     button.disabled = true;
-    button.textContent = action === "load" ? "Loading..." : "Unloading...";
+    button.textContent = action === "load" ? "Enabling…" : "Disabling…";
   }
   try {
     const data = await postApiKeyJson(`/api/runtime/api-key/${action}`, {});

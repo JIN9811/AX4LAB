@@ -886,6 +886,174 @@ function setRolloutOptionDisabled(input, disabled) {
   if (label) label.classList.toggle("muted", Boolean(disabled));
 }
 
+const remoteUrl = "/api/lerobot/remote-endpoints";
+const remoteDialog = $("smolvla-endpoints");
+const remoteForm = $("remote-form");
+const rolloutTargetSelect = $("lerobot-rollout-target-select");
+const manipulationTargetSelect = $("lerobot-manipulation-target-select");
+let remoteEntries = {};
+let remoteError = "";
+let remoteSupported = false;
+
+function inferenceChoice(target, rtcSupported, rtcEnabled) {
+  if (target.value) return { rollout_inference_type: "remote", rollout_remote_endpoint_id: target.value };
+  return {
+    rollout_inference_type: rtcEnabled ? "rtc" : (rtcSupported ? "sync" : ""),
+    rollout_remote_endpoint_id: "",
+  };
+}
+
+function setRemoteTarget(select, id) {
+  if (id && !Array.from(select.options).some(opt => opt.value === id)) {
+    select.add(new Option("Unavailable endpoint", id));
+  }
+  select.value = id || "";
+}
+
+function syncTarget(scope, type, select, preset, path, rtcFields) {
+  const container = $("lerobot-" + scope + "-target");
+  const supportsVla = ["smolvla", "xvla", "pi05"].includes(type);
+  container.hidden = !remoteSupported || !supportsVla;
+  if (!supportsVla) select.value = "";
+  for (const option of select.options) {
+    const entry = remoteEntries[option.value];
+    if (entry) option.disabled = Boolean((entry.profile_id && entry.profile_id !== profileSelect.value)
+      || (entry.deployment && type !== "smolvla"));
+  }
+  const key = select.value;
+  for (const input of [preset, path, ...rtcFields]) {
+    if (input) input.closest("label").hidden = Boolean(key);
+  }
+  const item = remoteEntries[key];
+  const status = container.querySelector(".hint");
+  status.textContent = remoteError || (item
+    ? (!item.deployment ? item.endpoint : !item.profile_id || item.profile_id === profileSelect.value
+      ? item.deployment + " · " + item.fps + " Hz · " + item.endpoint
+      : "Requires profile " + item.profile_id)
+    : key ? "Unavailable. Select a registered endpoint." : "");
+  status.hidden = !status.textContent;
+}
+
+function updateTargets(entries) {
+  remoteEntries = entries;
+  for (const select of [rolloutTargetSelect, manipulationTargetSelect]) {
+    const prior = select.value;
+    select.replaceChildren(new Option("Local", ""));
+    for (const [key, item] of Object.entries(entries)) {
+      const opt = new Option("Remote · " + item.name, key);
+      opt.disabled = !!item.profile_id && item.profile_id !== profileSelect.value;
+      select.add(opt);
+    }
+    setRemoteTarget(select, prior);
+  }
+  syncRolloutPolicyOptions();
+  syncManipulationPolicyOptions();
+  updatePolicyEvidence();
+}
+
+async function refreshEndpoints() {
+  try {
+    const res = await fetch(remoteUrl, {cache: "no-store"});
+    const data = await res.json();
+    if (!res.ok || !data.endpoints) throw new Error("Cannot load remote endpoints");
+    remoteError = "";
+    updateTargets(data.endpoints);
+  } catch {
+    remoteError = "Cannot load remote endpoints";
+    updateTargets(remoteEntries);
+  }
+}
+
+function remoteFeedback(text, error = false) {
+  const output = $("remote-feedback");
+  output.textContent = text;
+  output.dataset.error = String(error);
+}
+
+async function endpointAction(button, method, suffix, body) {
+  button.disabled = true;
+  remoteFeedback(method === "DELETE" ? "Removing…" : body ? "Saving…" : "Checking deployment…");
+  try {
+    const response = await fetch(remoteUrl + suffix, {
+      method, headers: {"Content-Type": "application/json"}, body: body && JSON.stringify(body),
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok) {
+      const message = Array.isArray(data.detail)
+        ? data.detail.map(row => row.loc.at(-1) + ": " + row.msg).join(" · ") : data.detail || data.error;
+      remoteFeedback(message || "Request failed", true);
+      return;
+    }
+    if (data.endpoints) {
+      remoteError = "";
+      updateTargets(data.endpoints);
+      renderEndpoints();
+      $("remote-new").open = false;
+      remoteForm.reset();
+    }
+    remoteFeedback(data.message || (body ? "Added. Select it under Inference target." : "Endpoint removed."));
+  } catch {
+    remoteFeedback("Cannot reach AX4LAB", true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function renderEndpoints() {
+  const list = $("remote-list");
+  list.replaceChildren();
+  for (const [key, item] of Object.entries(remoteEntries)) {
+    const row = document.createElement("div");
+    const title = document.createElement("span");
+    title.textContent = item.name;
+    const info = document.createElement("small");
+    info.textContent = [item.endpoint, item.deployment, item.profile_id].filter(Boolean).join(" · ");
+    title.append(info);
+    row.append(title);
+    for (const label of ["Check", "Remove"]) {
+      const btn = document.createElement("button");
+      btn.className = "btn mini";
+      btn.type = "button";
+      btn.textContent = label;
+      btn.onclick = () => {
+        const path = "/" + encodeURIComponent(key);
+        if (label === "Check") return endpointAction(btn, "POST", path + "/check");
+        if (confirm("Remove " + item.name + "?")) return endpointAction(btn, "DELETE", path);
+      };
+      row.append(btn);
+    }
+    list.append(row);
+  }
+  if (!list.children.length) list.textContent = "No registered endpoints";
+}
+
+for (const btn of document.querySelectorAll("[data-endpoints]")) {
+  btn.addEventListener("click", async () => {
+    remoteForm.reset();
+    remoteFeedback("Loading…");
+    remoteDialog.showModal();
+    await refreshEndpoints();
+    renderEndpoints();
+    remoteFeedback(remoteError, Boolean(remoteError));
+    $("remote-new").open = !Object.keys(remoteEntries).length;
+  });
+}
+$("remote-close").onclick = () => remoteDialog.close();
+remoteForm.addEventListener("submit", event => {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(remoteForm));
+  endpointAction(remoteForm.querySelector("[type=submit]"), "POST", "", data);
+});
+rolloutTargetSelect.addEventListener("change", () => {
+  syncRolloutPolicyOptions();
+  updatePolicyEvidence();
+});
+manipulationTargetSelect.addEventListener("change", async () => {
+  syncManipulationPolicyOptions();
+  updatePolicyEvidence();
+  await persistManipulationTaskProfile();
+});
+
 const RTC_POLICY_TYPES = new Set(["smolvla", "pi0", "pi05", "pi0fast"]);
 const RTC_DEFAULT_ENABLED_POLICY_TYPES = new Set();
 
@@ -908,6 +1076,8 @@ function syncRolloutPolicyOptions(resetRtcToPolicyDefault = false) {
   setRolloutOptionDisabled(rolloutTemporalEnsembleInput, !isAct);
   setRolloutOptionDisabled(rolloutTemporalCoeffInput, !isAct);
   syncRtcPolicyOptions(type, rolloutRtcEnabledInput, [rolloutRtcHorizonInput, rolloutRtcGuidanceInput, rolloutActionQueueInput], resetRtcToPolicyDefault);
+  syncTarget("rollout", type, rolloutTargetSelect, policySelect, rolloutPolicyInput,
+    [rolloutRtcEnabledInput, rolloutRtcHorizonInput, rolloutRtcGuidanceInput, rolloutActionQueueInput]);
 }
 
 function syncManipulationPolicyOptions(resetRtcToPolicyDefault = false) {
@@ -916,6 +1086,8 @@ function syncManipulationPolicyOptions(resetRtcToPolicyDefault = false) {
   setRolloutOptionDisabled(manipulationTemporalEnsembleInput, !isAct);
   setRolloutOptionDisabled(manipulationTemporalCoeffInput, !isAct);
   syncRtcPolicyOptions(type, manipulationRtcEnabledInput, [manipulationRtcHorizonInput, manipulationRtcGuidanceInput, manipulationActionQueueInput], resetRtcToPolicyDefault);
+  syncTarget("manipulation", type, manipulationTargetSelect, manipulationPolicySelect, manipulationPolicyInput,
+    [manipulationRtcEnabledInput, manipulationRtcHorizonInput, manipulationRtcGuidanceInput, manipulationActionQueueInput]);
 }
 
 function parseObservation() {
@@ -1209,6 +1381,7 @@ function basePayload(overrides = {}) {
     reset_s: numberValue(resetTimeInput, 30),
     num_episodes: numberValue(episodesInput, DEFAULT_RECORD_NUM_EPISODES),
     tts_engine: ttsEngineInput ? ttsEngineInput.value || "piper" : "piper",
+    recording_voice_cues: boolValue($("b601-voice-cues")),
     tts_rate: numberValue(ttsRateInput, -35),
     display_data: boolValue(displayDataInput),
     camera_enabled: true,
@@ -1245,7 +1418,7 @@ function basePayload(overrides = {}) {
     isaac_data_augmentation_render_domain_strength: numberValue(isaacAugmentRenderDomainStrengthInput, 1),
     isaac_data_augmentation_camera_pose_strength: numberValue(isaacAugmentCameraPoseStrengthInput, 1),
     isaac_data_augmentation_preview_count: numberValue(isaacAugmentPreviewCountInput, 20),
-    isaac_mirror_enabled: boolValue(isaacMirrorEnabledInput),
+    isaac_mirror_enabled: !$("lerobot-rebot-settings").dataset.profileId && boolValue(isaacMirrorEnabledInput),
     isaac_mirror_endpoint: isaacMirrorEndpointInput ? isaacMirrorEndpointInput.value.trim() : "http://127.0.0.1:8766/joints",
     isaac_mirror_sample_hz: numberValue(isaacMirrorHzInput, 15),
     isaac_mirror_timeout_s: numberValue(isaacMirrorTimeoutInput, 0.5),
@@ -1271,7 +1444,7 @@ function rolloutPayload(overrides = {}) {
   const rolloutPolicyType = selectedRolloutPolicyType();
   const rolloutPolicyTypeKey = rolloutPolicyType.toLowerCase();
   const rtcSupported = RTC_POLICY_TYPES.has(rolloutPolicyTypeKey);
-  const rtcEnabled = rtcSupported && boolValue(rolloutRtcEnabledInput);
+  const rtcEnabled = !rolloutTargetSelect.value && rtcSupported && boolValue(rolloutRtcEnabledInput);
   payload.policy_path = policy.policy_path;
   payload.policy_checkpoint_path = policy.policy_checkpoint_path;
   payload.policy_repo_id = policy.policy_path ? "" : policy.policy_repo_id;
@@ -1298,7 +1471,7 @@ function rolloutPayload(overrides = {}) {
   payload.rollout_shoulder_lift_backstop = rolloutShoulderLiftBackstopInput ? boolValue(rolloutShoulderLiftBackstopInput) : true;
   payload.rollout_temporal_ensemble = rolloutPolicyTypeKey === "act" && (rolloutTemporalEnsembleInput ? boolValue(rolloutTemporalEnsembleInput) : true);
   payload.rollout_temporal_ensemble_coeff = numberValue(rolloutTemporalCoeffInput, 0.01);
-  payload.rollout_inference_type = rtcEnabled ? "rtc" : (rtcSupported ? "sync" : "");
+  Object.assign(payload, inferenceChoice(rolloutTargetSelect, rtcSupported, rtcEnabled));
   payload.rollout_rtc_execution_horizon = rtcEnabled ? numberValue(rolloutRtcHorizonInput, 10) : null;
   payload.rollout_rtc_max_guidance_weight = rtcEnabled ? numberValue(rolloutRtcGuidanceInput, 10.0) : null;
   payload.rollout_action_queue_size_to_get_new_actions = rtcEnabled ? numberValue(rolloutActionQueueInput, 60) : null;
@@ -1310,7 +1483,7 @@ function currentRolloutProfile() {
   const policyType = selectedRolloutPolicyType();
   const policyTypeKey = policyType.toLowerCase();
   const rtcSupported = RTC_POLICY_TYPES.has(policyTypeKey);
-  const rtcEnabled = rtcSupported && boolValue(rolloutRtcEnabledInput);
+  const rtcEnabled = !rolloutTargetSelect.value && rtcSupported && boolValue(rolloutRtcEnabledInput);
   const durationRaw = rolloutDurationInput && rolloutDurationInput.value.trim()
     ? rolloutDurationInput.value.trim()
     : "";
@@ -1333,7 +1506,7 @@ function currentRolloutProfile() {
     rollout_shoulder_lift_backstop: rolloutShoulderLiftBackstopInput ? boolValue(rolloutShoulderLiftBackstopInput) : true,
     rollout_temporal_ensemble: policyTypeKey === "act" && (rolloutTemporalEnsembleInput ? boolValue(rolloutTemporalEnsembleInput) : true),
     rollout_temporal_ensemble_coeff: numberValue(rolloutTemporalCoeffInput, 0.01),
-    rollout_inference_type: rtcEnabled ? "rtc" : (rtcSupported ? "sync" : ""),
+    ...inferenceChoice(rolloutTargetSelect, rtcSupported, rtcEnabled),
     rollout_rtc_execution_horizon: rtcEnabled ? numberValue(rolloutRtcHorizonInput, 10) : null,
     rollout_rtc_max_guidance_weight: rtcEnabled ? numberValue(rolloutRtcGuidanceInput, 10.0) : null,
     rollout_action_queue_size_to_get_new_actions: rtcEnabled ? numberValue(rolloutActionQueueInput, 60) : null,
@@ -1392,6 +1565,7 @@ function applyRolloutProfile(profile, force = false) {
   setInputValue(rolloutTemporalCoeffInput, profile.rollout_temporal_ensemble_coeff);
   const rolloutTypeKey = String(profile.policy_type || "smolvla").toLowerCase();
   const rolloutInferenceType = String(profile.rollout_inference_type || "").toLowerCase();
+  setRemoteTarget(rolloutTargetSelect, rolloutInferenceType === "remote" ? profile.rollout_remote_endpoint_id || "missing" : "");
   setCheckboxValue(
     rolloutRtcEnabledInput,
     rolloutInferenceType === "rtc" || (!rolloutInferenceType && RTC_DEFAULT_ENABLED_POLICY_TYPES.has(rolloutTypeKey)),
@@ -1409,6 +1583,8 @@ async function refreshRolloutProfile({ force = false } = {}) {
   try {
     const res = await fetch("/api/lerobot/rollout/config");
     const data = await res.json();
+    remoteSupported = data.remote_inference_supported === true;
+    if (remoteSupported) await refreshEndpoints();
     applyRolloutProfile(data.profile || {}, force);
     return data;
   } catch (err) {
@@ -1497,6 +1673,7 @@ function applyManipulationTaskProfile(taskId, profile = {}) {
   setInputValue(manipulationTemporalCoeffInput, merged.rollout_temporal_ensemble_coeff);
   const manipulationTypeKey = String(merged.policy_type || "smolvla").toLowerCase();
   const manipulationInferenceType = String(merged.rollout_inference_type || "").toLowerCase();
+  setRemoteTarget(manipulationTargetSelect, manipulationInferenceType === "remote" ? merged.rollout_remote_endpoint_id || "missing" : "");
   setCheckboxValue(
     manipulationRtcEnabledInput,
     manipulationInferenceType === "rtc" || (!manipulationInferenceType && RTC_DEFAULT_ENABLED_POLICY_TYPES.has(manipulationTypeKey)),
@@ -1529,7 +1706,7 @@ function currentManipulationTaskProfile(taskId = selectedManipulationTaskId()) {
   const continuous = !durationRaw;
   const policyTypeKey = policyType.toLowerCase();
   const rtcSupported = RTC_POLICY_TYPES.has(policyTypeKey);
-  const rtcEnabled = rtcSupported && boolValue(manipulationRtcEnabledInput);
+  const rtcEnabled = !manipulationTargetSelect.value && rtcSupported && boolValue(manipulationRtcEnabledInput);
   return {
     manipulation_strategy: "lerobot_policy",
     policy_backend: "lerobot_cli",
@@ -1551,7 +1728,7 @@ function currentManipulationTaskProfile(taskId = selectedManipulationTaskId()) {
     rollout_shoulder_lift_backstop: manipulationShoulderLiftBackstopInput ? boolValue(manipulationShoulderLiftBackstopInput) : true,
     rollout_temporal_ensemble: policyTypeKey === "act" && (manipulationTemporalEnsembleInput ? boolValue(manipulationTemporalEnsembleInput) : true),
     rollout_temporal_ensemble_coeff: numberValue(manipulationTemporalCoeffInput, 0.01),
-    rollout_inference_type: rtcEnabled ? "rtc" : (rtcSupported ? "sync" : ""),
+    ...inferenceChoice(manipulationTargetSelect, rtcSupported, rtcEnabled),
     rollout_rtc_execution_horizon: rtcEnabled ? numberValue(manipulationRtcHorizonInput, 10) : null,
     rollout_rtc_max_guidance_weight: rtcEnabled ? numberValue(manipulationRtcGuidanceInput, 10.0) : null,
     rollout_action_queue_size_to_get_new_actions: rtcEnabled ? numberValue(manipulationActionQueueInput, 60) : null,
@@ -1598,6 +1775,7 @@ function manipulationRolloutPayload(overrides = {}) {
   payload.rollout_temporal_ensemble = taskProfile.rollout_temporal_ensemble;
   payload.rollout_temporal_ensemble_coeff = taskProfile.rollout_temporal_ensemble_coeff;
   payload.rollout_inference_type = taskProfile.rollout_inference_type;
+  payload.rollout_remote_endpoint_id = taskProfile.rollout_remote_endpoint_id;
   payload.rollout_rtc_execution_horizon = taskProfile.rollout_rtc_execution_horizon;
   payload.rollout_rtc_max_guidance_weight = taskProfile.rollout_rtc_max_guidance_weight;
   payload.rollout_action_queue_size_to_get_new_actions = taskProfile.rollout_action_queue_size_to_get_new_actions;
@@ -1695,8 +1873,11 @@ function applyManipulationProfile(profile, force = false) {
   savedInstructions.set(taskId,taskProfile.task_instruction);
   applyManipulationTaskProfile(taskId, taskProfile);
   if (deviceInput && profile.device) deviceInput.value = profile.device;
-  if (fpsInput && profile.fps) fpsInput.value = String(profile.fps);
-  if (cameraFpsInput && profile.camera_fps) cameraFpsInput.value = String(profile.camera_fps);
+  if (fpsInput && profile.fps && !["rebot_b601_rs", "rebot_b601_rs_quest"].includes(profileSelect?.value)) {
+    fpsInput.value = String(profile.fps);
+  }
+  if (cameraFpsInput && profile.camera_fps && profileSelect?.value !== "rebot_b601_rs")
+    cameraFpsInput.value = String(profile.camera_fps);
   updateWorkflowEvidence();
 }
 
@@ -1715,8 +1896,49 @@ function recordPayload(overrides = {}) {
   return basePayload({ dataset_repo_id: recordDatasetRepoValue(), resume: recordResumeValue(), ...overrides });
 }
 
+let skillTrainingSource = null;
 function trainPayload(overrides = {}) {
-  return basePayload({ dataset_repo_id: trainDatasetRepoValue(), resume: boolValue(trainResumeInput), ...overrides });
+  if (!skillTrainingSource) {
+    return basePayload({ dataset_repo_id: trainDatasetRepoValue(), resume: boolValue(trainResumeInput), ...overrides });
+  }
+  return basePayload({
+    profile_id: skillTrainingSource.profile_id, dataset_path: skillTrainingSource.path,
+    // The MTC recorder writes native RGB and depth video features. It has no
+    // external raw-depth adapter manifest from the teleoperation profile.
+    observation_pipeline_id: "legacy_lerobot",
+    dataset_repo_id: skillTrainingSource.repo_id, task_instruction: skillTrainingSource.instruction,
+    resume: boolValue(trainResumeInput), ...overrides,
+  });
+}
+
+// Bind only training. A teleoperation or recording keeps its own profile and output path.
+async function usePhysicalDataset(action, dataset) {
+  if (action === "train" || action === "prepare") {
+    skillTrainingSource = dataset;
+    const panel = $("physical-training-source");
+    panel.hidden = !dataset;
+    panel.querySelector("span").textContent = dataset ?
+      "B601 RS · " + dataset.title + " · " + dataset.total_frames + " frames\n" + dataset.path : "";
+    updateWorkflowEvidence();
+    if (dataset && action === "train") {
+      activateLeRobotGuiTab("lerobot-main-tab");
+      showLeRobotSection("training-card",true);
+      history.replaceState(history.state, "", "#training-card");
+    }
+    return;
+  }
+  $("dataset-physical-skills").checked = true;
+  activateLeRobotGuiTab("dataset-manage-tab");
+  history.replaceState(history.state, "", "#dataset-manage-tab");
+  const result = await refreshDatasetManageList();
+  if (!result?.ok || !managedSources.has(dataset.repo_id)) {
+    if (result?.ok) datasetManageStatusEl.textContent = "Export no longer available. Check Physical Skills.";
+    return;
+  }
+  for (const select of [datasetManageMergeSourceAInput,datasetManageSplitSourceInput,datasetManageDeleteSourceInput])
+    select.value = dataset.repo_id;
+  suggestSplit(true);
+  datasetPreviews();
 }
 
 function prepareLocalWandbForTraining() {
@@ -1970,6 +2192,32 @@ async function postJson(url, body = {}, timeoutMs = 30000) {
 }
 
 const profileDrafts = new Map();
+const b601Panel = typeof B601Panel !== "undefined" && $("b601-hardware") ? B601Panel.mount({
+  fps: fpsInput, display: displayDataInput, selected: () => profileSelect.value, active: isActiveSession,
+  load: async () => (await fetch("/api/lerobot/config", {cache:"no-store"})).json(),
+  save: (profile_id, native_settings, observation_pipeline_id) =>
+    postJson("/api/lerobot/config", {profile_id, native_settings, observation_pipeline_id, mode:modeSelect.value}),
+  syncRoute(id, settings) {
+    lastConfigData.rebot_native_settings[id] = settings;
+    const draft = profileDrafts.get(id);
+    if (draft) {
+      try {
+        const config = JSON.parse(draft.config);
+        config.teleop.swap_arms = settings.config.teleop.swap_arms;
+        profileDrafts.set(id, {...draft, config:JSON.stringify(config, null, 2)});
+      } catch {
+        // Keep incomplete JSON intact while the operator edits it.
+        return;
+      }
+    }
+    if (profileSelect.value !== id) return;
+    $("lerobot-rebot-config").value = profileDrafts.get(id)?.config || JSON.stringify(settings.config, null, 2);
+    updateWorkflowEvidence();
+  },
+  status: ({session_id,profile_id}) => postJson("/api/lerobot/teleoperate/status",
+    {session_id, profile_id, mode:"live"}, 5000),
+  sessionResult: result => renderResult("teleoperate status", result, true),
+}) : null;
 const savedInstructions = new Map();
 let lastPreview = "", recordPending = false;
 let configKnown = false, configGeneration = 0;
@@ -1979,15 +2227,19 @@ const launchPermissions = {
 };
 
 function updateLaunchControls() {
-  const profile = lastConfigData?.profiles?.find(p => p.profile_id === profileSelect.value);
-  const gates = profile?.live_gate_summary || {};
   const live = modeSelect.value === "live";
   for (const [id,permission] of Object.entries(launchPermissions)) {
+    const profileId = id === "btn-train-start" && skillTrainingSource ? skillTrainingSource.profile_id : profileSelect.value;
+    const profile = lastConfigData?.profiles?.find(p => p.profile_id === profileId);
+    const gates = profile?.live_gate_summary || {};
     const button = $(id);
+    const useTasks = live && permission === "allow_policy_rollout" && gates[permission] === false &&
+      ["rebot_b601_rs","rebot_b601_rs_quest"].includes(profile?.profile_id);
     const reason = !profile || !configKnown ? "Refresh profile status." :
+      useTasks ? "Open Tasks / MTC for live B601 policy execution" :
       live && (gates.live_enabled === false || gates[permission] === false) ? "Live action unavailable for this profile." :
       live && !confirmLiveInput.checked ? "Confirm live execution in Profile." : "";
-    button.disabled = Boolean(reason || button.dataset.rebotDisabled !== undefined);
+    button.disabled = Boolean(reason);
     let link = $(id + "-reason");
     if (!link) {
       link = document.createElement("a");
@@ -1997,6 +2249,9 @@ function updateLaunchControls() {
       button.after(link);
       button.setAttribute("aria-describedby",id + "-evidence " + link.id);
     }
+    link.href = useTasks ? "/manipulation/tasks/" : "#profile-execution";
+    link.target = useTasks ? "_blank" : "_self";
+    link.rel = "noopener";
     link.hidden = !reason;
     link.textContent = reason;
   }
@@ -2024,11 +2279,11 @@ function updateProfileEvidence() {
   const saved = lastConfigData?.selected_profile_id || lastConfigData?.default_profile_id;
   const native = $("lerobot-rebot-settings").dataset.profileId === profile && !!profile;
   const pipeline = observationPipelineSelect.value;
-  const changed = profile !== saved || (native ? profileDrafts.has(profile) :
-    pipeline && pipeline !== lastConfigData?.selected_observation_pipeline_id);
+  const changed = profile !== saved || (native && profileDrafts.has(profile)) ||
+    (pipeline && pipeline !== lastConfigData?.selected_observation_pipeline_id);
   const scope = modeSelect.value === "live" ? (confirmLiveInput.checked ? "Live confirmed" : "Live unconfirmed") : "Mode · " + modeSelect.value;
   $("profile-evidence").textContent = [changed ? "Unsaved selection" : "Saved selection", "Selected · " + (profile || "—"),
-    "Saved · " + (saved || "Unknown"), scope, native ? "Teleop & Record" : pipeline].filter(Boolean).join("  /  ");
+    "Saved · " + (saved || "Unknown"), scope, pipeline].filter(Boolean).join("  /  ");
   confirmLiveInput.disabled = modeSelect.value !== "live";
   updateLaunchControls();
 }
@@ -2056,6 +2311,12 @@ function deviceSummary() {
   if ($("lerobot-rebot-settings").dataset.profileId === id && id) {
     try {
       const {robot={},teleop={},fps} = JSON.parse($("lerobot-rebot-config").value);
+      if (id === "rebot_b601_rs" && typeof B601Panel !== "undefined") {
+        const active = lastSessions.findLast(s => s.profile_id === id && s.workflow === "teleoperate" && isActiveSession(s));
+        const config = lastConfigData?.rebot_native_settings?.[id]?.config;
+        const device = active && config ? config : {robot,teleop,fps};
+        return B601Panel.summary(device) + (profileDrafts.has(id) ? " · Unsaved changes" : "");
+      }
       const describe = (name,arm) => [name,arm?.port, ...Object.keys(arm?.cameras || {})].filter(Boolean).join(" ");
       return [describe("Left",robot.left_arm_config),describe("Right",robot.right_arm_config),
         "Leader " + [teleop.type, teleop.left_arm_config?.port,teleop.right_arm_config?.port].filter(Boolean).join(" "),
@@ -2087,7 +2348,10 @@ function updatePolicyEvidence() {
     " · " + (plcRolloutStopInput.checked ? "On" : "Off") + " for this run";
   const scope = profileSelect.value + " · " + modeSelect.value;
   const policy = manipulationPolicyFields();
-  const checkpoint = policy.policy_path || policy.policy_checkpoint_path || policy.policy_repo_id || "No checkpoint selected";
+  const target = (select, fields) => select.value
+    ? select.selectedOptions[0].textContent
+    : fields.policy_path || fields.policy_checkpoint_path || fields.policy_repo_id || "No checkpoint selected";
+  const checkpoint = target(manipulationTargetSelect, policy);
   let change = "";
   if (lastPreview) {
     try { change = lastPreview === JSON.stringify(manipulationAgentPayload()) ? "Preview current" : "Changed since preview"; }
@@ -2096,8 +2360,7 @@ function updatePolicyEvidence() {
   evidence("btn-manipulation-run", [scope + " · " + id + " · " + preset.source + " → " + preset.target,
     source + " · " + instruction,
     instruction !== preset.instruction ? "Custom text overrides the task default. Review before running." : "",checkpoint + " · " + plc,change].filter(Boolean).join("\n"));
-  const rollout = policyFields();
-  evidence("btn-rollout-start", [scope, rollout.policy_path || rollout.policy_checkpoint_path || rollout.policy_repo_id || "No checkpoint selected",
+  evidence("btn-rollout-start", [scope, target(rolloutTargetSelect, rolloutPolicyFields()),
     rolloutInstructionInput.value.trim() || DEFAULT_PI05_ROLLOUT_TASK,plc].join(" · "));
 }
 function updateWorkflowEvidence() {
@@ -2107,11 +2370,12 @@ function updateWorkflowEvidence() {
   const devices = deviceSummary();
   evidence("btn-teleop-start", scope + " · " + devices);
   evidence("btn-record-start", scope + " · " + devices + "\n" + dataset + " · " + episodesInput.value + " episodes");
-  evidence("btn-train-start", dataset + " → " + (outputDirInput.value || "Default training output"));
+  const trainingDataset = skillTrainingSource?.path || dataset;
+  evidence("btn-train-start", trainingDataset + " → " + (outputDirInput.value || "Default training output"));
   evidence("btn-dataset-visualize", (visualizationPathInput.value.trim() || dataset) + " · Episode IDs " + (episodeIndexInput.value || "0"));
   evidence("btn-lerobot-find-ports",devices);
   updateLaunchControls();
-  updateTrainingSources(dataset);
+  updateTrainingSources(trainingDataset);
   const sourcePath = visualizationPathInput.value.trim() || dataset;
   evidence("isaac-lab-domain-mimic-pipeline",sourcePath + " → Randomize → Mimic → " +
     (isaacLabDomainMimicRgbdInput.checked ? "RGB-D → " : "") + "Filter → HDF5 · Check Lab outputs before training.");
@@ -2194,6 +2458,7 @@ function renderResult(label, data, background = false) {
   if (data.session_id && data.workflow && data.status) {
     const old = lastSessions.find(s => s.session_id === data.session_id);
     lastSessions = [...lastSessions.filter(s => s !== old), {...old,...data}];
+    if (typeof b601Panel !== "undefined") b601Panel?.sessionResult(data);
     updateRecordControls();
   }
   renderSessionBadge(data);
@@ -2968,6 +3233,7 @@ function setActionStatus(target, state, label, data = null) {
   const actualWorkflow = inferActionWorkflow(label, data);
   if (expectedWorkflow && actualWorkflow && expectedWorkflow !== actualWorkflow) return;
   const normalized = state || "idle";
+  if (el.dataset) delete el.dataset.b601;
   const prefix = normalized === "ok" ? "OK" : normalized === "error" ? "ERROR" : normalized === "running" ? "RUNNING" : "IDLE";
   el.setAttribute("role","status");
   const logTail = compactLogTail(data);
@@ -3172,50 +3438,26 @@ function renderRebotSettings(data, profile) {
   const panel = $("lerobot-rebot-settings");
   if (!panel) return;
   const native = ["rebot_b601_rs", "rebot_b601_rs_quest"].includes(profile.profile_id);
+  const cameraRate = $("lerobot-camera-fps-input");
+  if (cameraRate && profile.profile_id !== "rebot_b601_rs") {
+    cameraRate.disabled = false;
+    cameraRate.placeholder = "";
+  }
   panel.classList.toggle("hidden", !native);
   panel.hidden = !native;
-  const toggleNativeHidden = (element, hide) => {
-    if (!element) return;
-    element.classList.toggle("rebot-hidden", hide);
-  };
-  const ports = $("device-port-setup");
-  if (ports) ports.classList.toggle("hidden", native);
-  const nativeUnsupported = ["device-port-setup", "isaac-mirror-card", "isaac-augmentation-card", "visualization-card", "training-card", "rollout-card"];
-  for (const id of nativeUnsupported) {
-    const element = $(id);
-    toggleNativeHidden(element, native);
-    document.querySelectorAll(`a[href="#${id}"]`).forEach((link) => toggleNativeHidden(link, native));
+  // All profiles use the same numbered workflows. Only the actual device
+  // controls and the simulator transport are specific to the selected robot.
+  for (const part of document.querySelectorAll("[data-profile-ui]")) {
+    const kind = part.dataset.profileUi;
+    const show = kind === "quest" ? profile.profile_id === "rebot_b601_rs_quest" :
+      kind === "rebot" ? native : !native;
+    part.classList.toggle("rebot-hidden", !show);
   }
-  // The B601 console owns its own workflow. Keep legacy policy controls scoped to other profiles.
-  for (const element of document.querySelectorAll("#manipulation-agent-card > :not(.panel-title-row, #b601-task-console)")) {
-    toggleNativeHidden(element, native);
-  }
-  for (const id of ["isaac-lab-tab-button", "btn-lerobot-find-ports", "lerobot-record-controls-hint",
-    "lerobot-isaac-rgbd-render-action-status", "lerobot-render-failure-list"]) {
-    const element = $(id);
-    toggleNativeHidden(element, native);
-  }
-  for (const id of ["lerobot-camera-fps-input", "lerobot-observation-pipeline-select", "lerobot-device-input", "lerobot-tts-engine-input"]) {
-    const label = $(id)?.closest("label");
-    toggleNativeHidden(label, native);
-  }
-  for (const element of document.querySelectorAll(".lerobot-tts-rate-field")) toggleNativeHidden(element, native);
-  for (const id of ["btn-isaac-rgbd-render-start", "lerobot-isaac-rgbd-render-session-override-input"]) {
-    const row = $(id)?.closest(".button-row, .lerobot-inline-options");
-    toggleNativeHidden(row, native);
-  }
-  for (const id of ["btn-train-start", "btn-rollout-start", "btn-replay-start", "btn-manipulation-rollout-start"]) {
-    const button = $(id);
-    if (!button) continue;
-    if (native && button.dataset.rebotDisabled === undefined) {
-      button.dataset.rebotDisabled = String(button.disabled);
-      button.disabled = true;
-      button.title = "This Rebot adapter supports Teleop and Record";
-    } else if (!native && button.dataset.rebotDisabled !== undefined) {
-      button.disabled = button.dataset.rebotDisabled === "true";
-      delete button.dataset.rebotDisabled;
-      button.title = "";
-    }
+  const advanced = $("lerobot-native-advanced");
+  if (advanced && profile.profile_id !== panel.dataset.profileId && native) {
+    $("device-port-setup").open = true;
+    advanced.open = profile.profile_id === "rebot_b601_rs_quest";
+    $("b601-save-status").textContent = "";
   }
   const stop = $("btn-record-stop");
   if (stop) stop.textContent = native ? "Stop this recording" : "Force stop · LeRobot processes";
@@ -3232,14 +3474,27 @@ function renderRebotSettings(data, profile) {
   }
 }
 
-function renderConfig(data) {
-  const resources = data.isaac_resources || {};
+const isaacResourceDrafts = new Map();
+function renderIsaacResources(data, profileId) {
+  const rebot = ["rebot_b601_rs", "rebot_b601_rs_quest"].includes(profileId);
+  const resources = (rebot ? data.rebot_isaac_resources : data.isaac_resources) || {};
   for (const [input, key] of [[isaacSyntheticIsaacLabPathInput, "isaac_lab_path"], [isaacSyntheticIsaacSimPythonInput, "isaac_sim_python"], [isaacSyntheticStagePathInput, "stage_path"]]) {
-    if (input) {
-      input.dataset.resourceDefault = resources[key] || "";
-      if (!input.value.trim()) setInputValue(input, resources[key] || "");
+    if (!input) continue;
+    const previous = input.dataset.resourceProfile;
+    if (previous && previous !== profileId) {
+      isaacResourceDrafts.set(previous + "/" + key, input.value);
     }
+    const initial = rebot && key === "stage_path" ? "" : input.defaultValue;
+    const fallback = resources[key] || initial || "";
+    if (previous !== profileId)
+      input.value = isaacResourceDrafts.get(profileId + "/" + key) ?? fallback;
+    else if (input.value === input.dataset.resourceDefault) input.value = fallback;
+    input.dataset.resourceDefault = fallback;
+    input.dataset.resourceProfile = profileId;
   }
+}
+
+function renderConfig(data) {
   const profiles = data.profiles || [];
   const selected = data.selected_profile_id || data.default_profile_id || "";
   const previousProfile = profileSelect?.value;
@@ -3259,10 +3514,15 @@ function renderConfig(data) {
   const profile = profiles.find((p) => p.profile_id === selectedProfileId) || profiles[0] || {};
   if (previousProfile !== selectedProfileId) confirmLiveInput.checked = false;
   renderRebotSettings(data, profile);
+  renderIsaacResources(data, selectedProfileId);
   const draft = profileDrafts.get(selectedProfileId);
   if (draft) {
     $("lerobot-rebot-config").value = draft.config;
     $("lerobot-rebot-python").value = draft.python;
+  } else if (selectedProfileId === "rebot_b601_rs" && data.rebot_native_settings?.[selectedProfileId]?.config) {
+    const latest = data.rebot_native_settings[selectedProfileId];
+    $("lerobot-rebot-config").value = JSON.stringify(latest.config, null, 2);
+    $("lerobot-rebot-python").value = latest.python || "";
   }
   syncSectionChoices();
   const pipelineOptions = Array.isArray(data.observation_pipelines) ? data.observation_pipelines : [];
@@ -3326,6 +3586,7 @@ function renderConfig(data) {
   renderDeviceMemory(data);
   sessionListKnown = data.ok !== false && Array.isArray(data.sessions);
   renderSessions(data.sessions || []);
+  b601Panel?.render(data.rebot_native_settings?.rebot_b601_rs, lastSessions, data.rebot_arm_connections);
   updateWorkspaceSummary();
   updateProfileEvidence();
   updateWorkflowEvidence();
@@ -3333,7 +3594,8 @@ function renderConfig(data) {
 }
 
 function restoreActiveTrainingStatus(sessions) {
-  const activeTrain = (Array.isArray(sessions) ? sessions : []).find((session) => session && session.workflow === "train" && isActiveSession(session));
+  const activeTrain = (Array.isArray(sessions) ? sessions : []).find((session) => session && session.workflow === "train" &&
+    (!skillTrainingSource || session.profile_id === skillTrainingSource.profile_id) && isActiveSession(session));
   if (!activeTrain) return;
   rememberWorkflowSession(activeTrain);
   renderTrainingProgress(activeTrain);
@@ -3351,6 +3613,10 @@ async function refreshConfig() {
     if (!res.ok || data.ok !== true) throw new Error("Config unavailable");
     configKnown = true;
     renderConfig(data);
+    // The initial device and session summaries expand above the recorder.
+    if (generation === 1 && location.hash === "#physical-skills-tab") {
+      focusSection($("recording-card"));
+    }
     await refreshPolicies();
     await refreshRolloutProfile();
     await refreshManipulationProfile();
@@ -3905,14 +4171,16 @@ function stopRolloutStatusPolling() {
 }
 
 function sessionPayload(workflow, overrides = {}) {
-  const pid = profileSelect ? profileSelect.value : "";
+  const training = workflow === "train" && skillTrainingSource;
+  const pid = training ? training.profile_id : (profileSelect ? profileSelect.value : "");
   let sid = lastSessionByWorkflow[workflow] || "";
   const current = lastSessions.find((item) => item.session_id === sid);
-  if (["rebot_b601_rs", "rebot_b601_rs_quest"].includes(pid) || (current && current.native_rebot)) {
+  if (["rebot_b601_rs", "rebot_b601_rs_quest"].includes(pid) || current?.native_rebot ||
+      (current && ["train", "visualize"].includes(workflow) && current.profile_id !== pid)) {
     const matching = lastSessions.filter((item) => item.profile_id === pid && item.workflow === workflow);
     sid = (matching.findLast((item) => isActiveSession(item)) || matching[matching.length - 1] || {}).session_id || "";
   }
-  return basePayload({ session_id: sid, ...overrides });
+  return basePayload({ session_id: sid, ...(training ? {profile_id:pid} : {}), ...overrides });
 }
 
 function renderBrowser(data) {
@@ -3985,6 +4253,19 @@ function renderBrowser(data) {
 
 function renderPortCandidates(data) {
   if (!portCandidatesEl) return;
+  if (data.profile_id === "rebot_b601_rs" && data.profile_id === profileSelect.value) {
+    const candidates = data.mode === "live" ? data.ports || [] : [];
+    const fill = (id, kind) => {
+      const ports = candidates.filter(p => p.port_type === kind && p.port).map(p => String(p.port));
+      $(id).replaceChildren(...ports.map(port => new Option(port, port)));
+      return ports;
+    };
+    const leaders = fill("b601-leader-ports", "serial");
+    const cameras = fill("b601-camera-serials", "realsense_camera");
+    $("b601-port-results").textContent = data.mode !== "live" ? "Choose live mode to scan connected devices." :
+      "USB · " + (leaders.join(", ") || "None detected") + "  /  RealSense · " + (cameras.join(", ") || "None detected");
+    return;
+  }
   const ports = [];
   if (Array.isArray(data.candidates)) {
     for (const port of data.candidates) ports.push({ port, role: data.device_role || "candidate" });
@@ -5645,8 +5926,10 @@ function datasetManageSelectedRepo(selectEl) {
 }
 
 function datasetManageSource(selectEl, rangeEl = null) {
+  const selected = managedSources.get(datasetManageSelectedRepo(selectEl));
   return {
     dataset_repo_id: datasetManageSelectedRepo(selectEl),
+    ...(selected?.physical_skill ? {dataset_path:selected.path} : {}),
     episode_range: rangeEl && rangeEl.value.trim() ? rangeEl.value.trim() : "all",
   };
 }
@@ -5689,7 +5972,7 @@ function datasetManageDeletePayload() {
 let managedSources = new Map();
 let datasetScope = "", datasetListGeneration = 0;
 let inspectedDataset;
-const managedScope = () => [datasetManageRootInput,datasetManageNamespaceInput,datasetManageDatePrefixInput].map(el => el.value.trim()).join("\n");
+const managedScope = () => [datasetManageRootInput,datasetManageNamespaceInput,datasetManageDatePrefixInput].map(el => el.value.trim()).join("\n") + "\n" + $("dataset-physical-skills").checked;
 
 // Match the manager's dense episode indexes, inclusive a-b and stop-exclusive a:b.
 function episodeSelection(range, total) {
@@ -5788,7 +6071,7 @@ function datasetManagePopulateSelect(selectEl, datasets, preferred = "") {
     const option = document.createElement("option");
     option.value = dataset.repo_id || "";
     option.disabled = !dataset.total_episodes;
-    option.textContent = dataset.repo_id + " (" + (dataset.total_episodes ?? "unknown") + " ep / " +
+    option.textContent = (dataset.title || dataset.repo_id) + " (" + (dataset.total_episodes ?? "unknown") + " ep / " +
       (dataset.total_frames ?? "unknown") + " frames)" + (/_backup(_\d+)?$/.test(dataset.repo_id) ? " · Backup" : "");
     selectEl.appendChild(option);
   });
@@ -5803,7 +6086,7 @@ function datasetManageRenderList(data) {
   managedSources = new Map(datasets.map(d => [d.repo_id,d]));
   datasetScope = managedScope();
   const recording = currentRecordDatasetIdentifier();
-  const normal = datasets.filter(d => d.total_episodes > 0 && !/_backup(_\d+)?$/.test(d.repo_id));
+  const normal = datasets.filter(d => d.total_episodes > 0 && !d.physical_skill && !/_backup(_\d+)?$/.test(d.repo_id));
   const first = normal.find(d => d.repo_id === recording)?.repo_id || normal[0]?.repo_id || "";
   const previousMergeA = datasetManageMergeSourceAInput.value || first;
   const previousMergeB = datasetManageMergeSourceBInput ? datasetManageMergeSourceBInput.value : "";
@@ -5846,11 +6129,16 @@ async function refreshDatasetManageList(statusTarget = null) {
   const scope = managedScope();
   setActionStatus(statusTarget || datasetManageStatusEl, "running", "dataset list", { status: "request sent" });
   try {
-    const data = await postJson("/api/lerobot/dataset-manage/list", datasetManageCommonPayload(), 60000);
+    const [data, skills] = await Promise.all([
+      postJson("/api/lerobot/dataset-manage/list", datasetManageCommonPayload(), 60000),
+      $("dataset-physical-skills").checked ? physicalSkills.sources().catch(error=>error) : [],
+    ]);
     if (generation !== datasetListGeneration || scope !== managedScope()) return;
+    if (data?.ok && Array.isArray(skills)) data.datasets = [...(data.datasets || []), ...skills];
     datasetManageRenderList(data);
 
     setActionStatus(statusTarget || datasetManageStatusEl, data && data.ok ? "ok" : "error", "dataset list", data);
+    if (skills instanceof Error) datasetManageStatusEl.textContent = skills.message;
     return data;
   } catch (err) {
     const error = { ok: false, status: "request_failed", error: String(err) };
@@ -5942,6 +6230,15 @@ function focusSection(panel) {
   panel.style.scrollMarginTop = (sectionNav.offsetHeight + 22) + "px";
   panel.scrollIntoView({block:"start",behavior:"instant"});
 }
+function showRecordingMode() {
+  const mtc = location.hash === "#physical-skills-tab";
+  $("physical-skills-tab").hidden = !mtc;
+  $("session-recording").hidden = mtc;
+  document.querySelectorAll(".recording-modes a").forEach(link => {
+    if ((link.hash === "#physical-skills-tab") === mtc) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+}
 function showLeRobotSection(id, navigate = false) {
   const available = sectionLinks.filter(supported);
   const unavailable = id !== "all" && !available.some(link => link.hash === "#" + id);
@@ -5951,6 +6248,7 @@ function showLeRobotSection(id, navigate = false) {
     if (unavailable) history.replaceState(history.state, "", "#" + id);
   }
   currentSection = id;
+  if (id === "recording-card" || id === "all") showRecordingMode();
   sectionPicker.value = id;
   sectionLinks.forEach(link => {
     const panel = $(link.hash.slice(1));
@@ -5979,6 +6277,9 @@ function showWorkspaceHash() {
   } else if (lerobotTabPanels.some(panel => panel.id === id)) {
     activateLeRobotGuiTab(id);
     syncSectionChoices();
+  } else if (id === "physical-skills-tab") {
+    activateLeRobotGuiTab("lerobot-main-tab");
+    showLeRobotSection("recording-card",true);
   } else if (id === "augmentation-settings" && !$("isaac-lab-tab-button").classList.contains("rebot-hidden")) {
     activateLeRobotGuiTab("isaac-lab-tab");
     $(id).open = true;
@@ -6053,6 +6354,7 @@ bind("btn-lerobot-refresh", async (event) => {
   const data = await refreshConfig();
   setActionStatus(statusTarget, data && data.ok ? "ok" : "error", "refresh config", data);
 });
+bind("b601-quest-save", () => $("btn-lerobot-save-profile").click());
 bind("btn-lerobot-save-profile", async (event) => {
   const statusTarget = actionStatusFromEvent(event);
   setActionStatus(statusTarget, "running", "Save profile", { status: "request sent" });
@@ -6062,6 +6364,7 @@ bind("btn-lerobot-save-profile", async (event) => {
       nativeSettings = { python: $("lerobot-rebot-python").value.trim(), config: JSON.parse($("lerobot-rebot-config").value) };
     } catch (err) {
       setActionStatus(statusTarget, "error", "Save profile", { message: `Invalid native configuration: ${err.message}` });
+      $("b601-save-status").textContent = "Check the advanced configuration.";
       return;
     }
   }
@@ -6074,6 +6377,11 @@ bind("btn-lerobot-save-profile", async (event) => {
     mode: modeSelect ? modeSelect.value : "test",
   });
   if (data?.ok && submittedDraft === profileDrafts.get(submittedProfile)) profileDrafts.delete(submittedProfile);
+  if (nativeSettings && $("b601-save-status")) {
+    $("b601-save-status").textContent = data?.ok
+      ? (profileDrafts.has(submittedProfile) ? "Unsaved changes" : "Profile saved")
+      : data?.message || "Save failed. Check the profile details.";
+  }
   renderResult("Save profile", data);
   setActionStatus(statusTarget, data && data.ok ? "ok" : "error", "Save profile", data);
   await refreshConfig();
@@ -6406,6 +6714,8 @@ datasetManageSplitSpecInput.addEventListener("input", () => {datasetManageSplitS
 datasetManageSplitSourceInput.addEventListener("change", () => {suggestSplit(); datasetPreviews();});
 $("dataset-manage-tab").addEventListener("input",datasetPreviews);
 bind("suggest-dataset-split", () => {suggestSplit(true);datasetPreviews();});
+bind("clear-physical-training", () => usePhysicalDataset("train", null));
+$("dataset-physical-skills").addEventListener("change", () => refreshDatasetManageList());
 bind("use-recording-dataset", async () => {
   const repo = currentRecordDatasetIdentifier();
   syncDatasetManageRootFromLocalPaths(true);
@@ -6542,14 +6852,48 @@ if (manipulationRtcEnabledInput) {
     await persistManipulationTaskProfile();
   });
 }
+async function taskConsoleOnline() {
+  const result = await fetch("/api/manipulation/services", {cache:"no-store", signal:AbortSignal.timeout(6000)});
+  if (!result.ok) throw new Error("Task services unavailable");
+  return (await result.json()).services.tasks?.connected === true;
+}
+
+bind("b601-vla-check", async () => {
+  const button = $("b601-vla-check");
+  const status = $("b601-vla-status");
+  button.disabled = true;
+  status.textContent = "Checking VLA worker…";
+  try {
+    if (!await taskConsoleOnline()) {
+      status.textContent = "Console offline. Start the task console in Task services.";
+      return;
+    }
+    const response = await fetch("/api/manipulation/vla/options", {cache:"no-store", signal:AbortSignal.timeout(12000)});
+    if (!response.ok) throw new Error("VLA status unavailable");
+    const data = await response.json();
+    status.textContent = data.state === "offline" ? "VLA worker offline" :
+      ["VLA worker online", (data.models || []).length + " checkpoints", Object.keys(data.targets || {}).length +
+        " remote targets", data.robot_configured ? "Robot configured" : "No robot configured"].join(" · ");
+  } catch {
+    status.textContent = "Could not read VLA status. Check Task services.";
+  } finally {
+    button.disabled = false;
+  }
+});
+
 function watchB601GraspTarget() {
   const target = $("b601-grasp-target");
   if (!target) return;
   let pending = false;
+  let visible = !("IntersectionObserver" in window);
   async function refresh() {
-    if (document.hidden || pending) return;
+    if (!visible || document.hidden || pending) return;
     pending = true;
     try {
+      if (!await taskConsoleOnline()) {
+        target.textContent = "Console disconnected";
+        return;
+      }
       const response = await fetch(target.dataset.url, {cache: "no-store", signal: AbortSignal.timeout(5000)});
       if (!response.ok) {
         target.textContent = response.status === 503 ? "Console disconnected" : "Could not load status";
@@ -6563,7 +6907,11 @@ function watchB601GraspTarget() {
       pending = false;
     }
   }
-  refresh();
+  if (visible) refresh();
+  else new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    if (visible) refresh();
+  }).observe(target);
   window.addEventListener("focus", refresh);
   document.addEventListener("visibilitychange", refresh);
   window.setInterval(refresh, 15000);

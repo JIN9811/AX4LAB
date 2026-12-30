@@ -6,6 +6,7 @@ and controllers/gravity_compensation.py. No actuator lifecycle code is imported.
 import math
 import numpy as np
 import pinocchio as pin
+from .gravity_feedforward import RS_GRAVITY_SCALE
 
 class GravityModel:
     def __init__(self,xml):
@@ -18,7 +19,7 @@ class GravityModel:
             self.q_indices[name]=joint.idx_q;self.v_indices[name]=joint.idx_v
         if not set(self.names)<=set(self.q_indices):raise ValueError('Incomplete arm gravity model')
         # Official RS profile: raw motor radians, direction +1; 0.98 on J2/J3.
-        self.scale=np.array([1.,.98,.98,1.,1.,1.]*2)
+        self.scale=np.array(RS_GRAVITY_SCALE * 2)
     def configuration(self,positions):
         q=pin.neutral(self.model)
         for name,index in self.q_indices.items():

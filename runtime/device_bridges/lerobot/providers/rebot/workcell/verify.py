@@ -5,19 +5,24 @@ from pathlib import Path
 import xml.etree.ElementTree as E
 import numpy as np
 from layout import ROOT,transforms
+from desk_geometry import TOP_MM, TOP_THICKNESS_MM, APRON_HEIGHT_MM, FLOOR_MM
 sys.path.insert(0,str(WORK_ROOT/'usd-model-deps'))
 from pxr import Usd,UsdGeom
 from export import read_asset
 from moveit_export import PKG,build_model
-layout=json.loads((STATE_ROOT/'layout.json').read_text());tf=transforms(layout);a=read_asset('desk');v=np.vstack([p['vertices'] for p in a['parts']]);dims=(v.max(0)-v.min(0))*1000;assert np.allclose(dims,[1600,600,748],atol=.01),dims
+layout=json.loads((STATE_ROOT/'layout.json').read_text());tf=transforms(layout);a=read_asset('desk');v=np.vstack([p['vertices'] for p in a['parts']]);dims=(v.max(0)-v.min(0))*1000;assert np.allclose(dims,[1600,600,TOP_MM],atol=.01),dims
 legs=[p for p in a['parts'] if p['name'].startswith('leg_')];assert len(legs)==4
 for leg in legs:
  b=leg['vertices'];extent=(b.max(0)-b.min(0))*1000;c=(b.max(0)+b.min(0))/2*1000;assert np.allclose(extent[:2],[40,40],atol=.02);assert np.allclose(np.abs(c[:2]),[769,269],atol=.01)
 assert len([p for p in a['parts'] if p['name'].startswith('frame_fork_')])==4
 # Front edge for desk rotated -90 degrees is its local -Y. Overlap fixed at350.
-front=tf['desk']@np.array([0,-.3,.748,1]);assert abs(front[0]-.55)<1e-7
-assert abs((tf['desk']@np.array([0,0,.748,1]))[2]-.183)<1e-7
+front=tf['desk']@np.array([0,-.3,TOP_MM/1000,1]);assert abs(front[0]-.55)<1e-7
+assert abs(front[2]-(FLOOR_MM+TOP_MM)/1000)<1e-7
+top=next(p['vertices'] for p in a['collisions'] if p['name']=='tabletop')
+np.testing.assert_allclose([top[:,2].min(),top[:,2].max()],[(TOP_MM-TOP_THICKNESS_MM)/1000,TOP_MM/1000],atol=1e-7)
 foam=read_asset('foamboard');fv=foam['parts'][0]['vertices'];assert abs(np.ptp(fv[:,0])-.005)<1e-7
+assert abs(np.ptp(fv[:,2])-APRON_HEIGHT_MM/1000)<1e-7
+assert abs(tf['foamboard'][2,3]+fv[:,2].max()-(front[2]-TOP_THICKNESS_MM/1000))<1e-7
 scale=RUNTIME_ROOT/'assets/cas_mwii_plus_300/preview_mesh.npz';sd=np.load(scale);a=read_asset('scale');assert len(a['parts'])==38
 for i,p in enumerate(a['parts']):assert np.allclose(p['vertices'],sd[f'{i}_v'],atol=1e-7);assert np.array_equal(p['faces'],sd[f'{i}_f'])
 robot=E.parse(ROOT/'exports/workcell.urdf').getroot();original=E.fromstring(build_model(PKG/'vendor',managed_grippers=True)[0]);joints={j.get('name'):j for j in robot.findall('joint')}

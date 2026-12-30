@@ -37,7 +37,13 @@ def update_state(root,**updates):
 
 
 def scene_root(root):
-    return Path(os.environ.get('AX4LAB_WORKCELL',_rebot_paths.workcell_root)).resolve()
+    root=Path(root).resolve()
+    # Standalone checkouts keep their scene alongside the robot. Never
+    # launch the installed workcell on behalf of a different workspace.
+    sibling = root.parent/'workcell'
+    default = (_rebot_paths.workcell_root if root==_rebot_paths.runtime_root
+               else sibling if sibling.is_dir() else root.parent/'ax4lab-workcell')
+    return Path(os.environ.get('AX4LAB_WORKCELL') or os.environ.get('AX4LAB_SCENE_ASSETS') or default).resolve()
 
 
 def service_identity(root,name):
@@ -83,7 +89,9 @@ def ensure_services(root):
     # An independent replacement is never inherited by a previous session lease.
     for name,identity in before.items():
         if name in owned and owned[name]!=identity:owned.pop(name)
-    update_state(root,owned=owned,phase='starting_services')
+    # Reopening the viewer must not overwrite the planning lifecycle.
+    if state.get('phase')=='starting':
+        update_state(root,owned=owned,phase='starting_services')
     def start_scene():
         if scene_running():return
         if before['scene']:

@@ -63,6 +63,41 @@ def test_reuse_requires_the_original_world_and_full_state(tmp_path):
     assert not lane.same_world(scene)
 
 
+@pytest.mark.parametrize('can_queue', [True, False])
+def test_nested_weigh_queue_matches_the_native_worker(tmp_path, monkeypatch, can_queue):
+    pytest.importorskip('moveit_msgs.msg')
+    import graspnet_mtc_pick as bridge
+    rows = list(range(768))
+    calls = []
+    finished = threading.Event()
+
+    def solve(node, phase, **goals):
+        calls.append(goals)
+        if goals.get('rank_only') and not goals.get('plan_after_rank'):
+            return dict(candidates=rows, unique_goals=70, feasible_pairs=64)
+        return 0, [], {'ranking': dict(unique_goals=70, feasible_pairs=64)}
+
+    def prepare(lane):
+        node = NS(stop_event=threading.Event(), log=lambda *a, **k: None, pick_planner=lane)
+        bridge.plan_segments(node, 'weigh_transfer', candidates=rows, mtc={'branches': [{}]})
+        finished.set()
+
+    def native(mounted, stopped):
+        folder = tmp_path/'candidate_0'
+        folder.mkdir()
+        (folder/'pickup.ready').touch()
+        assert finished.wait(3)
+
+    monkeypatch.setattr(bridge, '_plan_segments_once', solve)
+    planner = NS(plan=native, candidate_queue=can_queue, plan_after_rank=True)
+    plan_connected(planner, tmp_path, '/data/graspnet-mtc-test', lambda: False, prepare)
+    assert calls[0]['candidates'] == rows
+    if can_queue:
+        assert len(calls) == 1 and calls[0]['plan_after_rank']
+    else:
+        assert len(calls) == 2 and calls[1]['candidates'] == rows[:60]
+
+
 @pytest.mark.parametrize('side', ['left', 'right'])
 def test_only_winner_publishes_one_blended_route(side):
     msgs = pytest.importorskip('moveit_msgs.msg')

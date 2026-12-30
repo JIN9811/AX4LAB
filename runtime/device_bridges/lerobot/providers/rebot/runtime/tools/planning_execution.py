@@ -22,7 +22,7 @@ from std_srvs.srv import Trigger
 from action_msgs.msg import GoalStatus
 from rcl_interfaces.srv import GetParameters,SetParameters
 from rcl_interfaces.msg import ParameterType,SetParametersResult
-from rebot_vr_mock.planning_execution import validate_start,reached
+from rebot_vr_mock.planning_execution import DEFAULT_GOAL_TOLERANCE_RAD, validate_start, reached
 from rebot_vr_mock.planning_model_state import check_held_bounds
 from rebot_vr_mock.side_identity import SIDE_SCHEMA
 
@@ -41,7 +41,8 @@ class PhysicalExecution(GripperExecution,Node):
         self.trajectory_ids={}
         self.planning_cancel_ids={}
         self.trajectory_pub=self.create_publisher(String,'/planning/trajectory_command',10)
-        self.declare_parameter('goal_tolerance_rad',math.radians(5.))
+        self.endpoint_pub=self.create_publisher(JointState,'/planning/trajectory_endpoint',1)
+        self.declare_parameter('goal_tolerance_rad',DEFAULT_GOAL_TOLERANCE_RAD)
         self.declare_parameter('settle_timeout_s',2.)
         self.declare_parameter('feedback_timeout_s',.25)
         self.feedback_timeout=float(self.get_parameter('feedback_timeout_s').value)
@@ -83,6 +84,8 @@ class PhysicalExecution(GripperExecution,Node):
                 cancel_callback=lambda h,s=side:self.cancel_replay_goal(s,'arm',h),callback_group=self.group))
         self.init_gripper_execution()
         self.scan_lease=ScanLease()
+        from planning_force import ForceExecution
+        self.force=ForceExecution(self,validate_start)
         self.scan_lease_pub=self.create_publisher(String,'/planning/scan_lease/status',10)
         self.create_subscription(String,'/planning/scan_lease/request',self.scan_lease_request,10,callback_group=self.group)
         self.create_service(SetParameters,'/planning/prepare_teaching_replay',self.prepare_replay,callback_group=self.group)
@@ -266,9 +269,10 @@ class PhysicalExecution(GripperExecution,Node):
         with self.lock:
             if self.replay.expire(time.monotonic()):self.revoke_replay_locked(self.replay)
             warm=not self.rearm_hold and time.monotonic()-self.started>1
+            force_targets=self.force.tick() if hasattr(self,'force') else {}
             allowed={s:warm and self.active[s] and self.recovery_gate.allows(self.recovery_frames.get(s,''),self.output.get('recovery',{}),time.monotonic()) for s in self.active}
             self.pub.publish(String(data=json.dumps(dict(backend='mock',side_schema=SIDE_SCHEMA,
-                mode='TELEOP' if warm else 'HOLD',trajectory_ids=dict(self.trajectory_ids),
+                mode='TELEOP' if warm else 'HOLD',trajectory_ids=dict(self.trajectory_ids),force_targets=force_targets,
                 recovery_attempt_id=self.recovery_gate.token,
                 planning_cancel_ids=dict(self.planning_cancel_ids),allowed=allowed,grips=allowed,blocked={s:False for s in allowed}))))
     def cancel_to_measured_hold(self,side):
@@ -687,6 +691,9 @@ class PhysicalExecution(GripperExecution,Node):
     def execute(self,side,h):
         with self.lock:cohort=self.replay_goals.get(f'physical_{side}_arm_controller')
         if cohort:return self.execute_replay_arm(side,h,cohort)
+        if self.endpoint_pub.get_subscription_count():
+            path=h.request.trajectory
+            self.endpoint_pub.publish(JointState(name=list(path.joint_names),position=list(path.points[-1].positions)))
         if self.get_parameter('local_trajectory').value:return self.execute_local(side,h)
         delegated=None;result=FJT.Result();result.error_code=FJT.Result.INVALID_GOAL
         try:

@@ -54,7 +54,7 @@ class Handler(SimpleHTTPRequestHandler):
    body=json.loads(self.rfile.read(n))
    if not isinstance(body,dict):raise ValueError('Invalid request')
    if path=='/api/connectors':self.reply(connectors.action(body.get('action')));return
-   if path=='/api/position-update':self.reply({'job':position_job.start(body.get('targets'),body.get('etag'))},202)
+   if path=='/api/position-update':self.reply({'job':position_job.start(body.get('targets'),body.get('etag'),wrist_run=body.get('wrist_run'))},202)
    else:self.reply(save(body.get('layout'),body.get('etag')))
   except Conflict as e:self.reply({'error':str(e)},409)
   except (ValueError,TypeError,KeyError,json.JSONDecodeError) as e:self.reply({'error':str(e)},400)

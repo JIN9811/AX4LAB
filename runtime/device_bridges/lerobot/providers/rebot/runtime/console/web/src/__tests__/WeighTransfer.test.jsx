@@ -1,11 +1,72 @@
 import {expect,it} from 'vitest';
 import {fireEvent,render,screen} from '@testing-library/react';
-import {createWeighTransferSpec,isMtcDraft,supportsMtcExecution} from '../mtcSpec';
+import {createWeighTransferSpec,isMtcDraft,mtcStageLimit,setCompressionAxis,supportsMtcExecution} from '../mtcSpec';
 import {editTransfer,transferGraph,transferAddProblem} from '../transferEditor';
 import {nodeLibrary} from '../nodeLibrary';
 import {authoredMtcGraph} from '../mtcGraph';
 import MtcInspector from '../components/MtcInspector';
 import {LocaleProvider} from '../i18n';
+
+it('adds the table sequence to all branches, preserving scale and transit variants',()=>{
+ const direct=createWeighTransferSpec();
+ const legacy=structuredClone(direct.branches[0]);
+ legacy.id='legacy';
+ legacy.stages.forEach(s=>{s.id='old-'+s.id;});
+ const stage=(target,solver)=>({id:target,name:target,target,solver});
+ legacy.stages.splice(5,0,stage('scale_retreat','cartesian'));
+ legacy.stages.splice(8,0,stage('scale_regrasp','cartesian'));
+ legacy.stages.splice(0,0,{...stage('scale_front','seeded_ompl'),offset_m:[-.15,0,0]});
+ legacy.stages.splice(legacy.stages.findIndex(s=>s.target==='carry'),0,
+  {...stage('base_transit','cartesian'),offset_m:[-.16,0,0]},stage('home_transit','ompl'));
+ direct.branches.push(legacy);
+ const snapshot=structuredClone(direct);
+ expect(supportsMtcExecution(direct)).toBe(true);
+ const spec=setCompressionAxis(direct,'right','x');
+ expect(direct).toEqual(snapshot);
+ expect(spec.table_regrasp).toEqual({axis:'x',point_xy_m:[.345,-.085],print_yaw_deg:0});
+ expect(mtcStageLimit(spec.grasp_profile)).toBe(24);
+ expect(mtcStageLimit(spec.grasp_profile,spec.table_regrasp)).toBe(36);
+ expect(supportsMtcExecution(spec)).toBe(true);
+ expect(spec.branches.map(b=>b.stages.length)).toEqual([31,36]);
+ const allIds=spec.branches.flatMap(b=>b.stages.map(s=>s.id));
+ expect(new Set(allIds).size).toBe(allIds.length);
+ for(const {stages} of spec.branches){
+  const i=stages.findIndex(s=>s.target==='carry');
+  expect(stages.slice(i-13,i).map(s=>s.action??[s.target,s.solver])).toEqual([
+   ['table_carry','seeded_ompl'],['table_place','cartesian'],['table_open','joint'],'table_detach',
+   ['table_retreat','cartesian'],['table_pregrasp','seeded_ompl'],'table_allow_contact',['table_grasp','cartesian'],
+   ['table_close','joint'],'table_attach',['table_lift','cartesian'],'restore_table_collision',
+   ['table_home_transit','ompl'],
+  ]);
+ }
+ expect(setCompressionAxis(spec,'right','z')).toEqual(snapshot);
+ expect(supportsMtcExecution({...spec,table_regrasp:{...spec.table_regrasp,axis:'z'}})).toBe(false);
+ expect(supportsMtcExecution({...direct,table_regrasp:spec.table_regrasp})).toBe(false);
+});
+
+it('keeps table actions and motion nodes individually editable and reconnectable',()=>{
+ const spec=setCompressionAxis(createWeighTransferSpec(),'left','y');
+ const graph=transferGraph(spec).nodes[0],path=[graph.id];
+ const pass=graph.children.nodes.find(s=>s.params.target==='table_home_transit');
+ expect(pass).toMatchObject({type:'MoveTo',params:{solver:'ompl'}});
+ expect(authoredMtcGraph(spec).stages.find(s=>s.id===pass.id).phase).toBe('TABLE_HOME_TRANSIT');
+ expect(supportsMtcExecution(editTransfer(spec,path,{type:'remove',id:pass.id}))).toBe(true);
+ const release=graph.children.nodes.find(s=>s.params.target==='table_open');
+ const detach=graph.children.nodes.find(s=>s.params.action==='table_detach');
+ expect(release.type).toBe('MoveTo');
+ expect(detach.type).toBe('ModifyPlanningScene');
+ expect(authoredMtcGraph(spec).stages.find(s=>s.id===release.id).phase).toBe('TABLE_RELEASE');
+ const missing=editTransfer(spec,path,{type:'remove',id:detach.id});
+ expect(supportsMtcExecution(missing)).toBe(false);
+ expect(transferAddProblem(missing,path,{kind:'stage',type:'ModifyPlanningScene'})).toBe('');
+ const added=editTransfer(missing,path,{type:'add',stageType:'ModifyPlanningScene',id:'replacement'});
+ const updates=[];
+ render(<MtcInspector node={{id:'transfer',params:{mtc:added,operation:'plan'}}} editor={{selectedId:'replacement',select:()=>{}}} onEdit={op=>updates.push(op)}/>);
+ fireEvent.change(screen.getByLabelText('Scene action'),{target:{value:'table_detach'}});
+ const relinked=editTransfer(updates.at(-1).spec,path,{type:'connect',from:release.id,to:'replacement'});
+ expect(supportsMtcExecution(relinked)).toBe(true);
+ expect(transferGraph(relinked).nodes[0].children.edges).toContainEqual({from:release.id,to:'replacement'});
+});
 
 it('exposes a real measurement node in the common library and transfer graph',()=>{
  const spec=createWeighTransferSpec();

@@ -3,7 +3,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from grasp_search_surfaces import BED_CENTER_Y, CameraGrid, BedHeights, search_surfaces, Surface
+from grasp_search_surfaces import (BED_CENTER_Y, CameraGrid, BedHeights, RedFrame,
+                                   bed_entities, search_surfaces, Surface)
 
 
 def pose(x=0., y=0., z=0.):
@@ -23,6 +24,22 @@ def scene():
     live = dict(timestamp=100., utm=dict(applied=True,layout_revision=7,contacts={'lower':[-.28,0,.08],'upper':[-.28,0,.11]}),
                 scale=dict(layout_revision=7,pan_surface_estimated=[.65,0,.28]))
     return dict(revision=7, entities=entities), live
+
+
+def test_desk_mount_offset_is_already_in_device_transforms_and_never_applied_twice():
+    layout, live = scene()
+    poses = bed_entities(layout)
+    original = search_surfaces(layout, live, {}, (.9,.9), now=101.)
+    layout['entities'].append(dict(id='desk', top_mm=759.4, equipment_offset_mm=-11.4))
+    surfaces = search_surfaces(layout, live, {}, (.9,.9), now=101.)
+    for name in poses:
+        np.testing.assert_array_equal(bed_entities(layout)[name], poses[name])
+    for name, surface in surfaces.items():
+        np.testing.assert_array_equal(surface.pose, original[name].pose)
+        raw = np.tile(surface.pose[:3,3] + [0.,0.,.010], (60,1))
+        frame = RedFrame(np.ones(60, dtype=int), raw.copy())
+        np.testing.assert_allclose(frame.specimen(surface), raw)
+        np.testing.assert_array_equal(frame.points, raw)
 
 
 def test_scene_tracks_each_registered_support_and_printer_axis():

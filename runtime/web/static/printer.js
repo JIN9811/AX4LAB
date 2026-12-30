@@ -38,6 +38,13 @@ const firstLayerSpeedInput = document.getElementById("printer-first-layer-speed-
 const startPointPrimeInput = document.getElementById("printer-start-point-prime-input");
 const earlyLayerSpeedInput = document.getElementById("printer-early-layer-speed-input");
 const earlyLayerSpeedLimitInput = document.getElementById("printer-early-layer-speed-limit-input");
+const preservePurgeInput = document.getElementById("printer-preserve-purge-line");
+function updatePrimeAvailability() {
+  const keep = preservePurgeInput?.checked === true;
+  if (startPointPrimeInput) startPointPrimeInput.disabled = keep;
+  if (startPointPrimeEnabledInput) startPointPrimeEnabledInput.disabled = keep;
+}
+preservePurgeInput?.addEventListener("change", updatePrimeAvailability);
 const startPointPrimeEnabledInput = document.getElementById("printer-start-point-prime-enabled-input");
 const earlyLayerZSpeedLimitInput = document.getElementById("printer-early-layer-z-speed-limit-input");
 const earlyLayerZSpeedInput = document.getElementById("printer-early-layer-z-speed-input");
@@ -71,6 +78,8 @@ const connectionLanModeInput = document.getElementById("printer-connection-lan-m
 const connectionDeveloperModeInput = document.getElementById("printer-connection-developer-mode-input");
 const fleetProfileInput = document.getElementById("printer-fleet-profile-input");
 const postPrintActionInput = document.getElementById("printer-autoejection-action-input");
+const lowerBedSettings = document.getElementById("printer-lower-bed-settings");
+const monitoredParkInput = document.getElementById("printer-monitored-park-input");
 const ejectionBedInput = document.getElementById("printer-autoejection-bed-input");
 const ejectionSettings = document.getElementById("printer-autoejection-settings");
 const autoejectionProviderInput = document.getElementById("printer-autoejection-provider-input");
@@ -413,6 +422,8 @@ function fillProfile(profile) {
   if (startPointPrimeInput) startPointPrimeInput.value = Number(data.start_point_prime_mm ?? 0.1);
   if (earlyLayerSpeedInput) earlyLayerSpeedInput.value = Number(data.early_layer_speed_mm_s ?? 50);
   if (earlyLayerSpeedLimitInput) earlyLayerSpeedLimitInput.checked = data.early_layer_speed_limit_enabled !== false;
+  if (preservePurgeInput) preservePurgeInput.checked = data.preserve_purge_line === true;
+  updatePrimeAvailability();
   if (startPointPrimeEnabledInput) startPointPrimeEnabledInput.checked = data.start_point_prime_enabled !== false;
   if (earlyLayerZSpeedLimitInput) earlyLayerZSpeedLimitInput.checked = data.early_layer_z_speed_limit_enabled !== false;
   if (earlyLayerZSpeedInput) earlyLayerZSpeedInput.value = Number(data.early_layer_z_speed_mm_s ?? 5);
@@ -799,6 +810,7 @@ function readPrintStartSettings() {
     return [key, input ? Number(input.value) : fallback];
   }));
   return {...settings,
+    ...(typeof preservePurgeInput !== "undefined" && preservePurgeInput ? {preserve_purge_line: preservePurgeInput.checked} : {}),
     start_point_prime_enabled: startPointPrimeEnabledInput ? startPointPrimeEnabledInput.checked : true,
     early_layer_speed_limit_enabled: earlyLayerSpeedLimitInput ? earlyLayerSpeedLimitInput.checked : true,
     early_layer_z_speed_limit_enabled: earlyLayerZSpeedLimitInput ? earlyLayerZSpeedLimitInput.checked : true};
@@ -846,7 +858,12 @@ function syncPostPrintFields(saved) {
   if (saved) {
     postPrintActionInput.value = saved.post_print_action || (saved.requested || saved.enabled ? "auto_eject" : "default");
     ejectionBedInput.value = saved.ejection_bed_c === 100 ? "100" : "40";
+    monitoredParkInput.checked = saved.monitored_park === true;
   }
+  const lower = postPrintActionInput.value === "lower_bed";
+  lowerBedSettings.hidden = !lower;
+  monitoredParkInput.disabled = !lower;
+  if (!lower) monitoredParkInput.checked = false;
   const eject = postPrintActionInput.value === "auto_eject";
   ejectionSettings.hidden = !eject;
   ejectionBedInput.disabled = !eject;
@@ -862,6 +879,7 @@ function readAutoejectionConfig() {
   return {
     enabled: postPrintActionInput.value === "auto_eject",
     post_print_action: postPrintActionInput.value,
+    monitored_park: postPrintActionInput.value === "lower_bed" && monitoredParkInput.checked,
     ejection_bed_c: Number(ejectionBedInput.value),
     provider,
     verified_routine_id: autoejectionRoutineInput ? autoejectionRoutineInput.value.trim() : "",
@@ -1091,7 +1109,9 @@ function renderAutoejectionStatus(data) {
       ].filter(Boolean).join(" · ");
     } else {
       autoejectionStatusDetail.textContent = status.retained_on_bed
-        ? (status.post_print_action === "lower_bed" ? "Lower Bed · Z256 · No ejection" : "Default · Slicer shutdown")
+        ? (status.post_print_action === "lower_bed"
+          ? (status.monitored_park ? "Lower Bed · Measured ≤ 35 °C · Z256 · No ejection" : "Lower Bed · Z256 · No ejection")
+          : "Default · Slicer shutdown")
         : canRun
         ? [
             status.native_gcode_patch ? "Native G-code patch provider configured" : `routine=${status.verified_routine_id || "configured"}`,
@@ -1760,7 +1780,7 @@ async function saveProfile() {
       method: "POST",
       body: JSON.stringify(requested),
     });
-    for (const key of ["start_point_prime_enabled", "early_layer_speed_limit_enabled", "early_layer_z_speed_limit_enabled", "start_point_prime_mm", "early_layer_speed_mm_s", "early_layer_z_speed_mm_s", "xy_speed_scale_percent"]) {
+    for (const key of ["preserve_purge_line", "start_point_prime_enabled", "early_layer_speed_limit_enabled", "early_layer_z_speed_limit_enabled", "start_point_prime_mm", "early_layer_speed_mm_s", "early_layer_z_speed_mm_s", "xy_speed_scale_percent"]) {
       if (data.profile?.[key] !== requested[key]) {
         throw new Error(`Server did not persist ${key}. Server restart/update required; reload the workspace afterward.`);
       }

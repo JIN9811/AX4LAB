@@ -7,9 +7,10 @@ import time
 from statistics import median
 
 from experiments.resource_claims import ClaimStore
+from experiments.workcell import WEIGH_ROUTES
 from orchestrator.approval_binding import fingerprint
 
-WEIGH = {"printer-scale-utm-left", "printer-scale-utm-right"}
+WEIGH = set(WEIGH_ROUTES)
 
 
 def required(state):

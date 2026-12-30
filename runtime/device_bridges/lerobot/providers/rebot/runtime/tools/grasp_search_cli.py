@@ -115,6 +115,11 @@ def spawn(name,args):
     with open(OUT/(name+'.log'),'a') as log:p=subprocess.Popen(['bash','-c',command],stdout=log,stderr=subprocess.STDOUT,env=env,start_new_session=True)
     (OUT/(name+'.pid')).write_text(str(p.pid));return p
 
+def owner_status_path():
+    root = _rebot_paths.state_root if WORK == _rebot_paths.work_root else WORK/'rs-observer'
+    return root/'hardware-sink-status.json'
+
+
 def restart_search_worker():
     """Recover an idle search after motor recovery; never change torque or RViz."""
     node=str(ROOT/'tools/grasp_search.py')
@@ -124,7 +129,7 @@ def restart_search_worker():
     if state.get('busy') is not False:raise RuntimeError('Search worker busy; finish/stop before recovery')
 
     def ready():
-        s=json.loads((_rebot_paths.state_root/'hardware-sink-status.json').read_text())
+        s=json.loads(owner_status_path().read_text())
         if (not 0<=time.time()-s.get('timestamp',0)<.75 or not s.get('enabled')
                 or not s.get('gravity_ready') or s.get('fault') or s.get('hold_requested')
                 or s.get('feedback_errors') or s.get('released_sides')
@@ -142,7 +147,7 @@ def restart_search_worker():
     ready()
     p=spawn('search',['/usr/bin/python3',node,'--arm',state['arm'],
         '--grasp-backend',state['grasp_backend'],'--region',str(region),
-        '--status',str(_rebot_paths.state_root/'hardware-sink-status.json'),
+        '--status',str(owner_status_path()),
         '--runtime',str(WORK/'graspnet-spike')])
     deadline=time.monotonic()+20
     while time.monotonic()<deadline:
@@ -387,7 +392,7 @@ def main():
             wait_search_ready(include_tracking=False,require_models=not a.no_preload)
             print('Search already running and ready; no motion');return
         (OUT/'shutdown.json').unlink(missing_ok=True)
-        p=spawn('search',['/usr/bin/python3',node,'--arm',a.arm,'--grasp-backend',a.grasp_backend,'--status',str(_rebot_paths.state_root/'hardware-sink-status.json'),'--runtime',str(WORK/'graspnet-spike'), *(['--no-preload'] if a.no_preload else [])])
+        p=spawn('search',['/usr/bin/python3',node,'--arm',a.arm,'--grasp-backend',a.grasp_backend,'--status',str(owner_status_path()),'--runtime',str(WORK/'graspnet-spike'), *(['--no-preload'] if a.no_preload else [])])
         wait_search_ready(include_tracking=False,require_models=not a.no_preload,expected_pid=p.pid)
         print('Search UI started. No robot movement. Run rebot-grasp rviz; choose Left/Right arm, then 3-view scan or 3-view scan and PICK in the region menu.')
     elif a.command=='rviz':
@@ -411,7 +416,18 @@ else:
  if not fallback: raise SystemExit('Physical MoveIt parameters unavailable')
  print(json.dumps(fallback))
 """
-        params=json.loads(subprocess.check_output(['docker','exec','rebot-planning','python3','-c',probe],text=True))
+        # A viewer request can arrive while ROS launch is still writing
+        # parameters. Recheck discovery only, never restart the stack here.
+        deadline=time.monotonic()+20
+        while True:
+            try:
+                params=json.loads(subprocess.check_output(['docker','exec','rebot-planning','python3','-c',probe],
+                                                          text=True,stderr=subprocess.PIPE))
+                break
+            except subprocess.CalledProcessError as exc:
+                if 'Physical MoveIt parameters unavailable' not in (exc.stderr or '') or time.monotonic()>=deadline:
+                    raise RuntimeError((exc.stderr or 'RViz parameters unavailable').strip()) from exc
+                time.sleep(.3)
         if not params:raise RuntimeError('Physical Planning RViz has no parameter files')
         from planning_operator import start as start_planning_operator
         from rviz_mtc_browser import start as start_mtc_browser

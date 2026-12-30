@@ -48,7 +48,8 @@ public:
   };
 
   CuroboCandidates(const Json& choices,const std::string& side,bool weighing,
-                   const planning_scene::PlanningScenePtr& scene,const std::atomic_bool& done)
+                   const planning_scene::PlanningScenePtr& scene,const std::atomic_bool& done,
+                   bool table_regrasp=false)
       : done_(done),jobs_(choices.size()),began_(Clock::now()) {
     for(size_t i=0;i<jobs_.size();++i)jobs_[i].index=i;
     try {
@@ -64,9 +65,10 @@ public:
       // In weighing graphs the first distinct destination starts at HOME.
       // Never use that proposal if an authored graph reaches it differently.
       if(weighing && !start.setToDefaultValues(group,"home"))return;
+      const auto* target=weighing ? (table_regrasp ? "table_carry" : "carry") : "pregrasp";
       for(auto& job:jobs_) {
         const auto& candidate=choices.at(job.index);
-        const auto pose=grasp_pose(candidate.at(weighing?"carry":"pregrasp")).pose;
+        const auto pose=grasp_pose(candidate.at(target)).pose;
         job.goal.translation()=Eigen::Vector3d(pose.position.x,pose.position.y,pose.position.z);
         const auto& q=pose.orientation;
         job.goal.linear()=Eigen::Quaterniond(q.w,q.x,q.y,q.z).normalized().toRotationMatrix();

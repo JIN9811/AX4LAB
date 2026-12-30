@@ -128,6 +128,8 @@ def _safe_name(value: str) -> str:
 
 
 def main() -> None:
+    from scripts.lerobot_vla_device import check_rollout_gpu
+    check_rollout_gpu()
     _ensure_omx_action_log_env_defaults()
     install_omx_follower_runtime_units_patch()
     install_live_depth_observation_patch()

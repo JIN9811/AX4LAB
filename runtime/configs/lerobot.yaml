@@ -195,7 +195,7 @@ lerobot:
         require_operator_confirm: true
         allow_policy_rollout: false
         allow_recording: true
-        allow_training: false
+        allow_training: true
         allow_teleoperation: true
       command_templates:
         teleoperate: ["lerobot-teleoperate"]
@@ -229,11 +229,12 @@ lerobot:
         require_operator_confirm: true
         allow_policy_rollout: false
         allow_recording: true
-        allow_training: false
+        allow_training: true
         allow_teleoperation: true
       command_templates:
         teleoperate: ["lerobot-teleoperate"]
         record: ["lerobot-record"]
+        train: ["lerobot-train"]
       supported_workflows: [teleoperate, record]
 
     fake_omx_ai:

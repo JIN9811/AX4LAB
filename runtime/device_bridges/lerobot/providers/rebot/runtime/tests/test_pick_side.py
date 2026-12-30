@@ -8,6 +8,61 @@ from moveit_msgs.msg import RobotState,RobotTrajectory
 from trajectory_msgs.msg import JointTrajectoryPoint
 from builtin_interfaces.msg import Duration
 
+
+def test_retained_targets_wait_for_new_sample_without_accepting_expired_pose():
+    from retained_target import fresh_target
+    n=NS(pick_held=(time.monotonic()-1,{}), stop_event=threading.Event(),
+         pick_target_changed=threading.Event())
+    def publish():
+        n.pick_held=(time.monotonic(), {'left_joint1':.21})
+        n.pick_target_changed.set()
+    timer=threading.Timer(.03,publish)
+    timer.start()
+    try:
+        assert fresh_target(n)[1]=={'left_joint1':.21}
+    finally:
+        timer.join()
+    n.pick_held=(time.monotonic()-.2,{})
+    n.stop_event.set()
+    import pytest
+    with pytest.raises(RuntimeError,match="Canceled"):
+        fresh_target(n,.1)
+
+
+def test_retained_target_rejects_missing_and_future_samples():
+    from retained_target import fresh_target
+    for sample in (None, (time.monotonic()+1,{}), (time.monotonic()-.26,{})):
+        assert fresh_target(NS(pick_held=sample)) is None
+
+
+def test_retained_target_updates_while_search_executor_is_not_spinning():
+    import rclpy
+    from rclpy.context import Context
+    from sensor_msgs.msg import JointState
+    from retained_target import TargetReceiver, fresh_target
+    # Use a private topic. No real hardware or global ROS context.
+    context = Context()
+    topic = '/test_target_' + str(time.monotonic_ns())
+    context.init(args=['--ros-args', '-r', '/hardware/accepted_targets:=' + topic], domain_id=184)
+    source = rclpy.create_node('target_test', context=context)
+    state = NS(get_clock=source.get_clock, pick_held=None, stop_event=threading.Event(),
+               pick_target_changed=threading.Event())
+    receiver = TargetReceiver(context, lambda msg: PickMixin.on_pick_held(state, msg))
+    try:
+        publisher = source.create_publisher(JointState, topic, 1)
+        deadline = time.monotonic() + 3
+        while not state.pick_target_changed.is_set() and time.monotonic() < deadline:
+            msg = JointState(name=['left_joint1'], position=[.25])
+            msg.header.stamp = source.get_clock().now().to_msg()
+            publisher.publish(msg)
+            state.pick_target_changed.wait(.03)
+        assert fresh_target(state)[1] == {'left_joint1': .25}
+    finally:
+        receiver.close()
+        source.destroy_node()
+        context.shutdown()
+    assert not receiver.thread.is_alive()
+
 def test_preflight_keeps_asymmetric_measured_finger_geometry():
     state=RobotState();state.joint_state.name=['right_joint1','right_gripper_joint1','right_gripper_joint2','left_gripper_joint1']
     state.joint_state.position=[1.,0.,0.,.024]

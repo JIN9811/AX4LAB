@@ -20,7 +20,7 @@ function harness() {
   };
   for (const name of source.match(/\b\w+(?:Input|Select)\b/g)) ctx[name] = {value: '', checked: false};
   vm.createContext(ctx);
-  for (const name of ['currentRolloutProfile', 'currentManipulationTaskProfile', 'applyRolloutProfile', 'applyManipulationTaskProfile']) {
+  for (const name of ['inferenceChoice', 'setRemoteTarget', 'currentRolloutProfile', 'currentManipulationTaskProfile', 'applyRolloutProfile', 'applyManipulationTaskProfile']) {
     const start = source.indexOf(`function ${name}(`);
     const end = source.indexOf('\n}', start) + 2;
     vm.runInContext(source.slice(start, end), ctx);
@@ -39,6 +39,21 @@ test('standalone and agent choices round trip independently, OFF by default', ()
   ctx.applyManipulationTaskProfile('transfer_to_utm', {rollout_linear_enabled: false});
   assert.equal(ctx.currentManipulationTaskProfile().rollout_linear_enabled, false);
 });
+test('remote target is independent per editor and overrides RTC', () => {
+  const ctx = harness();
+  ctx.RTC_POLICY_TYPES.add('smolvla');
+  ctx.rolloutTargetSelect.options = ctx.manipulationTargetSelect.options = [{value: 'thor'}];
+  ctx.applyRolloutProfile({rollout_inference_type:'remote', rollout_remote_endpoint_id:'thor'}, true);
+  ctx.rolloutRtcEnabledInput.checked = true;
+  assert.equal(ctx.currentRolloutProfile().rollout_inference_type, 'remote');
+  assert.equal(ctx.currentRolloutProfile().rollout_rtc_execution_horizon, null);
+  assert.equal(ctx.currentManipulationTaskProfile().rollout_remote_endpoint_id, '');
+  ctx.applyManipulationTaskProfile('transfer_to_utm', ctx.currentRolloutProfile());
+  ctx.rolloutTargetSelect.value = '';
+  assert.equal(ctx.currentRolloutProfile().rollout_inference_type, 'rtc');
+  assert.equal(ctx.currentManipulationTaskProfile().rollout_remote_endpoint_id, 'thor');
+});
+
 test('both rendered checkboxes are initially unchecked', () => {
   const html = fs.readFileSync('web/templates/lerobot.html', 'utf8');
   for (const id of ['lerobot-rollout-linear-input', 'lerobot-manipulation-linear-input']) {

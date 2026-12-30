@@ -11,12 +11,13 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
-#include <QLockFile>
+#include <sys/file.h>
 #include <QSaveFile>
 #include <QUuid>
 #include <map>
 #include <memory>
 #include <algorithm>
+#include <vector>
 
 namespace rebot_rviz_controls {
 class TeachingTrajectory {
@@ -37,11 +38,14 @@ class TeachingTrajectory {
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr status_service_;
   rclcpp::TimerBase::SharedPtr watchdog_;
   QDir directory_;
-  std::unique_ptr<QLockFile> lock_;
+  QFile recorder_lock_;
   QString fingerprint_,instance_=QUuid::createUuid().toString(QUuid::WithoutBraces);
   QString id_,name_,arm_,created_at_,outcome_="idle",message_="Ready";
   QStringList joints_,joint_units_;
-  QJsonArray points_;
+  // Reuse the exact bytes counted at capture. Bounded chunks avoid copying
+  // the entire trajectory as it grows or serializing it again on Stop.
+  static constexpr int chunk_bytes = 64 * 1024;
+  std::vector<QByteArray> chunks_;
   bool recording_=false;
   int samples_=0,revision_=0;
   int64_t first_stamp_=0,last_stamp_=0;
@@ -53,8 +57,13 @@ public:
     if(!node_->has_parameter("teaching_trajectory_directory"))node_->declare_parameter("teaching_trajectory_directory","/workspace/.runtime/teaching-trajectories");
     directory_=QDir(QString::fromStdString(node_->get_parameter("teaching_trajectory_directory").as_string()));
     if(!directory_.isAbsolute() || !directory_.mkpath("."))throw std::runtime_error("Cannot open absolute teaching trajectory directory");
-    lock_=std::make_unique<QLockFile>(directory_.filePath(".recorder.lock"));
-    if(!lock_->tryLock())throw std::runtime_error("Another trajectory recorder owns this directory");
+    // Container PIDs are reused on restart. A kernel lock dies with its
+    // file descriptor even after SIGKILL, unlike a PID lock file.
+    recorder_lock_.setFileName(directory_.filePath(".recorder.lock"));
+    if(!recorder_lock_.open(QIODevice::ReadWrite))
+      throw std::runtime_error("Cannot open trajectory recorder lock");
+    if(::flock(recorder_lock_.handle(), LOCK_EX | LOCK_NB) != 0)
+      throw std::runtime_error("Another trajectory recorder owns this directory");
     QCryptographicHash hash(QCryptographicHash::Sha256);
     hash.addData(QByteArray::fromStdString(rebot_model_fingerprint::stable_urdf(node_->get_parameter("robot_description").as_string())));hash.addData(QByteArray(1,'\0'));
     hash.addData(QByteArray::fromStdString(node_->get_parameter("robot_description_semantic").as_string()));fingerprint_=hash.result().toHex();
@@ -105,7 +114,18 @@ private:
     }return result;
   }
   void inspect(){if(recording_)try{checkHealth();measuredPositions();}catch(const std::exception& e){abort(e.what());}}
-  void abort(const QString& why){recording_=false;outcome_="discarded";message_=why;points_=QJsonArray{};++revision_;publish();}
+  void abort(const QString& why){recording_=false;outcome_="discarded";message_=why;chunks_.clear();++revision_;publish();}
+  static QByteArray encodePoint(double time,const QJsonArray& positions) {
+    return QJsonDocument(QJsonObject{{"time_from_start_s",time},{"positions",positions}}).toJson(QJsonDocument::Compact);
+  }
+  void appendPoint(const QByteArray& point) {
+    if(chunks_.empty() || chunks_.back().size()+point.size()+1>chunk_bytes) {
+      chunks_.emplace_back();
+      chunks_.back().reserve(chunk_bytes);
+    }
+    if(samples_>0) {chunks_.back().append(',');++point_bytes_;}
+    chunks_.back().append(point);point_bytes_+=point.size();++samples_;
+  }
   void capture(bool final) {
     checkHealth();const auto positions=measuredPositions();const auto stamp=rclcpp::Time(measured_.header.stamp).nanoseconds();
     if(stamp<last_stamp_)throw std::runtime_error("Measured timestamps moved backwards; recording discarded");
@@ -113,13 +133,13 @@ private:
     const double time=static_cast<double>(stamp-first_stamp_)/1e9;
     if(time>max_duration){finish("Saved — one-hour recording limit reached");return;}
     if(!final && (stamp-last_stamp_<20000000LL || std::chrono::steady_clock::now()-last_capture_<std::chrono::milliseconds(20)))return;
-    const QJsonObject point{{"time_from_start_s",time},{"positions",positions}};
-    const auto bytes=QJsonDocument(point).toJson(QJsonDocument::Compact).size()+1;
+    const auto point=encodePoint(time,positions);
+    const auto bytes=point.size()+1;
     // Leave room for the fixed metadata so the last valid complete take is
     // saved before the shared reader's byte limit can be exceeded.
     if(point_bytes_+bytes>max_bytes-4096){finish("Saved — recording file-size limit reached");return;}
-    points_.append(point);point_bytes_+=bytes;
-    last_stamp_=stamp;last_capture_=std::chrono::steady_clock::now();duration_=time;samples_=points_.size();
+    appendPoint(point);
+    last_stamp_=stamp;last_capture_=std::chrono::steady_clock::now();duration_=time;
     if(samples_>=max_samples || time>=max_duration)finish("Saved — recording limit reached");
   }
   void ensureUnique(const QString& name) const {
@@ -133,18 +153,23 @@ private:
     }
   }
   void finish(const QString& reason) {
-    if(points_.size()<2)throw std::runtime_error("Recording too short; at least two measured samples required");
+    if(samples_<2)throw std::runtime_error("Recording too short; at least two measured samples required");
     ensureUnique(name_);
     const QJsonObject data{{"schema_version",1},{"id",id_},{"name",name_},{"arm",arm_},{"robot",QString::fromStdString(model_->getName())},
       {"model_sha256",fingerprint_},{"source","/hardware/joint_states"},{"units","ros_joint"},{"created_at",created_at_},
-      {"joint_names",QJsonArray::fromStringList(joints_)},{"joint_units",QJsonArray::fromStringList(joint_units_)},{"points",points_}};
-    const auto bytes=QJsonDocument(data).toJson(QJsonDocument::Compact);
-    if(bytes.size()>max_bytes)throw std::runtime_error("Trajectory exceeds 64 MiB file limit");
+      {"joint_names",QJsonArray::fromStringList(joints_)},{"joint_units",QJsonArray::fromStringList(joint_units_)}};
+    auto header=QJsonDocument(data).toJson(QJsonDocument::Compact);
+    header.chop(1);
+    header.append(",\"points\":[");
+    if(header.size()+point_bytes_>max_bytes)throw std::runtime_error("Trajectory exceeds 64 MiB file limit");
     const auto path=directory_.filePath(id_+".json");if(QFile::exists(path))throw std::runtime_error("Trajectory ID already exists");
     QSaveFile output(path);output.setDirectWriteFallback(false);
+    const auto fail=[&]{throw std::runtime_error("Trajectory save failed: "+output.errorString().toStdString());};
     if(!output.open(QIODevice::WriteOnly) || !output.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ReadGroup|QFileDevice::ReadOther) ||
-       output.write(bytes)!=bytes.size() || !output.commit())throw std::runtime_error("Trajectory save failed: "+output.errorString().toStdString());
-    recording_=false;outcome_="saved";message_=reason+": "+name_;points_=QJsonArray{};++revision_;publish();
+       output.write(header)!=header.size())fail();
+    for(const auto& chunk:chunks_)if(output.write(chunk)!=chunk.size())fail();
+    if(output.write("]}",2)!=2 || !output.commit())fail();
+    recording_=false;outcome_="saved";message_=reason+": "+name_;chunks_.clear();++revision_;publish();
   }
   void command(const Command::Request& request) {
     std::map<std::string,std::string> args;
@@ -178,8 +203,9 @@ private:
       id_=QUuid::createUuid().toString(QUuid::WithoutBraces);name_=name;created_at_=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
       joint_units_=units;
       first_stamp_=last_stamp_=rclcpp::Time(measured_.header.stamp).nanoseconds();last_capture_=std::chrono::steady_clock::now();
-      points_=QJsonArray{QJsonObject{{"time_from_start_s",0.},{"positions",positions}}};samples_=1;duration_=0.;recording_=true;outcome_="recording";message_="Recording";++revision_;publish();
-      point_bytes_=QJsonDocument(points_).toJson(QJsonDocument::Compact).size();
+      chunks_.clear();samples_=0;point_bytes_=2; // Array brackets.
+      appendPoint(encodePoint(0.,positions));
+      duration_=0.;recording_=true;outcome_="recording";message_="Recording";++revision_;publish();
     }else if(action=="stop" || action=="cancel"){
       if(args.size()!=1)throw std::runtime_error("Stop/cancel requires only action");
       if(action=="cancel"){if(recording_)abort("Recording cancelled; nothing saved");else{message_="No active recording";++revision_;}return;}

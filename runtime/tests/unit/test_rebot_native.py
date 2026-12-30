@@ -64,6 +64,9 @@ def test_record_default_repo_uses_its_own_dataset_directory(bridge):
     native.save_settings(bridge, 'rebot_b601_rs', settings())
     command = native.command(bridge, 'rebot_b601_rs', 'record', {'mode': 'live'})
     assert '--dataset.root=' + str(bridge.config.dataset_root / 'local/rebot') in command
+    assert '--play_sounds=false' in command
+    enabled = native.command(bridge, 'rebot_b601_rs', 'record', {'recording_voice_cues': True})
+    assert '--play_sounds=true' in enabled
 
 
 def test_invalid_types_do_not_overwrite_saved_settings(bridge):
@@ -258,6 +261,7 @@ def test_gui_record_start_owns_process_and_pty_only(bridge, monkeypatch, quest):
     assert result['dataset_repo_id'] == 'lab/native'
     assert launched[0][0][3] == 'record'
     assert launched[0][1]['start_new_session'] is True
+    assert launched[0][1]['env']['REBOT_NATIVE_MEMORY'] == str(bridge.config.device_memory_path.resolve())
     assert 'PYTHONPATH' not in launched[0][1]['env']
     assert result['session_id'] in bridge._native_input_fds
     os.close(bridge._native_input_fds.pop(result['session_id']))
@@ -277,3 +281,82 @@ def test_public_native_session_never_runs_omx_postprocessing(bridge, monkeypatch
     monkeypatch.setattr(bridge, '_refresh_in_process_isaac_mirror_progress', lambda *a: pytest.fail('OMX postprocessor invoked'))
     session = {'session_id': 'n', 'native_rebot': True, 'profile_id': 'rebot_b601_rs', 'workflow': 'record', 'status': 'RUNNING'}
     assert bridge._public_session(session)['native_rebot'] is True
+
+
+def test_live_switch_reads_only_saved_dual_leader_mapping(bridge, monkeypatch):
+    import itertools
+    from scripts import rebot_native_runner as runner
+
+    path = bridge.config.device_memory_path
+    clock = itertools.count()
+    monkeypatch.setattr(runner.time, 'monotonic', lambda: next(clock))
+    read = runner.arm_mapping_reader(path)
+    assert read() is None
+    pair = settings()
+    pair['config']['teleop']['swap_arms'] = True
+    native.save_settings(bridge, 'rebot_b601_rs', pair)
+    assert read() is True
+    assert read() is None
+    assert '--teleop.swap_arms=true' in native.command(bridge, 'rebot_b601_rs', 'record', {})
+    path.write_text('{')
+    assert read() is None
+    path.write_text(json.dumps({'profiles': {'rebot_b601_rs_quest': {'native_settings': settings(True)}}}))
+    assert read() is None
+    pair['config']['teleop']['swap_arms'] = False
+    native.save_settings(bridge, 'rebot_b601_rs', pair)
+    assert read() is False
+
+
+def test_native_stop_releases_workcell_after_clean_exit_without_browser_poll(bridge, tmp_path):
+    from threading import Event
+    from experiments.workcell import Workcell
+
+    cell = Workcell(tmp_path / 'memory')
+    entry = cell.begin_manual('lerobot.teleoperate.start')
+    session = dict(native_rebot=True, mode='live', status='RUNNING', workflow='teleoperate',
+                   session_id='crossed', profile_id='rebot_b601_rs', stop_requested=True,
+                   log_path=str(tmp_path / 'native.log'))
+    cell.record_manual(entry, session)
+    assert not native.native_release(session)
+    Path(session['log_path']).write_text('x' * 100000 + '\nAX4LAB_REBOT_CLEANUP_OK\n')
+    class Finished:
+        def poll(self): return 0
+        def wait(self): return self.poll()
+    bridge._sessions['crossed'] = session
+    bridge._processes['crossed'] = Finished()
+    finished = Event()
+    outcomes = []
+    def settle(result):
+        outcomes.append(cell.observe_manual('lerobot.teleoperate.status', result))
+        finished.set()
+    bridge.on_native_exit('crossed', settle)
+    assert finished.wait(3)
+    assert outcomes == [True]
+    assert session['status'] == 'STOPPED'
+    cell.check_manual_entry('lerobot.teleoperate.start')
+    assert not native.native_release({**session, 'cleanup_verified': False})
+    assert not native.native_release({**session, 'returncode': 1})
+    assert not native.native_release({**session, 'native_rebot': False})
+
+
+def test_native_parse_failure_does_not_reserve_a_robot(bridge, monkeypatch):
+    native.save_settings(bridge, 'rebot_b601_rs', settings())
+    def fail(*args):
+        raise ValueError('bad profile')
+    monkeypatch.setattr(native, 'validate', fail)
+    result = bridge.teleoperate_start(dict(profile_id='rebot_b601_rs', mode='live', confirm_live_execute=True))
+    assert not result['ok'] and result['not_dispatched']
+
+
+def test_missing_can_pair_returns_a_start_error_without_leaving_a_claim(bridge, monkeypatch):
+    from device_bridges.lerobot.providers.rebot.runtime.src.rebot_vr_mock.rebot_vr_mock import teleop_ports
+    native.save_settings(bridge, 'rebot_b601_rs', settings())
+
+    def missing(*_):
+        raise RuntimeError('left adapter missing')
+
+    monkeypatch.setattr(teleop_ports, 'resolve_teleop_ports', missing)
+    monkeypatch.setattr(native, 'validate', lambda *a: None)
+    result = bridge.teleoperate_start(dict(profile_id='rebot_b601_rs', mode='live', confirm_live_execute=True))
+    assert result['not_dispatched'] and 'left adapter missing' in result['message']
+    assert 'message' in native.arm_connections(settings())

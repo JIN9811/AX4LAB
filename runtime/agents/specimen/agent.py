@@ -518,6 +518,7 @@ class SpecimenMakingAgent(BaseAgent):
                 requested=print_result["post_print_action"] == "auto_eject",
                 post_print_action=print_result["post_print_action"],
                 ejection_bed_c=print_result.get("ejection_bed_c"),
+                monitored_park=print_result.get("monitored_park", False),
                 park_z_mm=print_result.get("park_z_mm"),
                 policy_source="print_result",
             )

@@ -7,7 +7,7 @@ from agents.manipulation.agent import ManipulationAgent
 from orchestrator.state import Mode, OrchestratorState, Stage
 from utils.manipulation_profile import load_manipulation_agent_profile, save_manipulation_agent_profile
 from app.lerobot_requests import ManipulationAgentBridgeRequest
-from app.routes.lerobot import _manipulation_profile_from_request, _manipulation_spec_from_request
+from app.routes.lerobot import _manipulation_profile_from_request, _manipulation_spec_from_request, validate_inference_target
 from app.settings_fabrication import ROBOT_LOCK, register_manipulation
 
 
@@ -97,6 +97,7 @@ def install_manipulation(app: FastAPI, services):
 
     def save_editor(req):
         with ROBOT_LOCK:
+            validate_inference_target(req, services.RUNTIME_PATHS)
             return save_manipulation_agent_profile(_manipulation_profile_from_request(req), paths=services.RUNTIME_PATHS)
 
     @app.get("/api/lerobot/manipulation-agent/config")

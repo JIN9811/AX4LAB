@@ -5,9 +5,26 @@ from moveit_msgs.msg import PlanningScene,PlanningSceneComponents,AttachedCollis
 from specimen_reset import SpecimenReset,SPECIMEN,find_specimen
 
 class Tests(unittest.TestCase):
+ def test_new_prepare_after_canceled_solve_consumes_only_the_previous_stop(self):
+  stop=threading.Event();stop.set()
+  def prepare(**opts):
+   self.assertTrue(opts['preparing'])
+   self.assertFalse(stop.is_set())
+   stop.set()
+   return True
+  n=N(lock=threading.RLock(),busy=True,moving=False,goal=None,recovery_required=False,
+      point_release_pending=False,phase='CANCELED',stop_event=stop,reset_specimen=prepare,publish=lambda:None)
+  self.assertFalse(SpecimenReset.complete_specimen(n,None,N(success=False),preparing=True).success)
+  self.assertTrue(stop.is_set())
+  n.busy=False
+  self.assertTrue(SpecimenReset.complete_specimen(n,None,N(success=False),preparing=True).success)
+  self.assertTrue(stop.is_set())
+
  def test_cleanup_queries_only_names_and_attachments_not_environment_meshes(self):
   world=PlanningScene();world.world.collision_objects=[CollisionObject(id=SPECIMEN)]
   n,calls=self.node([world,PlanningScene()]);requests=[];service=n.pick_service
+  n.pick_planner=N(status=lambda:dict(ready=True),lock=threading.Lock(),
+                   scene=lambda:self.fail('cleanup requested the whole planning scene'))
   def query(client,req):
    if client=='get':requests.append(req.components.components)
    return service(client,req)

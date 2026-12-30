@@ -1717,10 +1717,98 @@ index 7d1deb5..b07321f 100644
 +"""Compatibility import for installed AX4LAB maintenance commands."""
 +from . import DynamixelMotorsBus
 diff --git a/src/lerobot/robots/bi_rebot_b601_follower/bi_rebot_b601_follower.py b/src/lerobot/robots/bi_rebot_b601_follower/bi_rebot_b601_follower.py
-index e032bbf..2ea3374 100644
+index e032bbf..11db241 100644
 --- a/src/lerobot/robots/bi_rebot_b601_follower/bi_rebot_b601_follower.py
 +++ b/src/lerobot/robots/bi_rebot_b601_follower/bi_rebot_b601_follower.py
-@@ -125,14 +125,41 @@ class BiRebotB601Follower(BimanualMixin, Robot):
+@@ -14,13 +14,19 @@
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
+ 
++import json
++import logging
++import os
++import sys
+ from functools import cached_property
++from importlib.util import module_from_spec, spec_from_file_location
++from pathlib import Path
+ 
+ from lerobot.lerobot_types import RobotAction, RobotObservation
+ from lerobot.utils.bimanual import BimanualMixin
+ from lerobot.utils.decorators import check_if_not_connected
+ 
+-from ..rebot_b601_follower import RebotB601Follower, RebotB601FollowerRobotConfig
++from ..rebot_b601_follower import GripperControlMode, MotorFamily, RebotB601Follower, RebotB601FollowerRobotConfig
+ from ..robot import Robot
+ from .config_bi_rebot_b601_follower import BiRebotB601FollowerConfig
+ 
+@@ -38,6 +44,7 @@ class BiRebotB601Follower(BimanualMixin, Robot):
+     def __init__(self, config: BiRebotB601FollowerConfig):
+         super().__init__(config)
+         self.config = config
++        self._stararm_reset = None
+ 
+         # Top-level cameras are opened by `left_arm` for convenience, but their
+         # keys stay unprefixed in observations (tracked via `_top_level_cam_keys`).
+@@ -101,6 +108,58 @@ class BiRebotB601Follower(BimanualMixin, Robot):
+         # Only for compatibility with parts of the codebase that expect `robot.cameras`.
+         self.cameras = {**self.left_arm.cameras, **self.right_arm.cameras}
+ 
++    def configure_stararm(self, leader) -> None:
++        """Resolve both ports and set up in-session fault reset before connecting."""
++        arms = (self.left_arm, self.right_arm)
++        if any(arm.config.motor_family is not MotorFamily.RS for arm in arms):
++            return
++
++        runtime = os.getenv("REBOT_RUNTIME_ROOT")
++        profile = Path(os.getenv("AX4LAB_REBOT_PROFILE", "~/.config/ax4lab/rebot.json")).expanduser()
++        paths = json.loads(profile.read_text()).get("paths", {}) if profile.is_file() else {}
++        runtime = runtime or paths.get("REBOT_RUNTIME_ROOT")
++        state_root = os.getenv("REBOT_STATE_ROOT") or paths.get("REBOT_STATE_ROOT")
++        if not runtime:
++            logging.warning("No AX4LAB profile. Keeping the configured ports.")
++            return
++
++        # A Quest plugin can already have imported a different rebot_vr_mock checkout.
++        # Keep the active AX4LAB helpers in their own package without changing sys.path.
++        init = Path(runtime).expanduser() / "src/rebot_vr_mock/rebot_vr_mock/__init__.py"
++        if "ax4lab_stararm" not in sys.modules:
++            spec = spec_from_file_location("ax4lab_stararm", init)
++            package = module_from_spec(spec)
++            spec.loader.exec_module(package)
++            sys.modules[spec.name] = package
++        from ax4lab_stararm.teleop_ports import resolve_teleop_ports
++        from ax4lab_stararm.teleop_reset import TeleopReset
++        from ax4lab_stararm.teleop_gripper import station_gripper
++
++        sides = ("left", "right")
++        serial, channels = resolve_teleop_ports(
++            {s: getattr(leader, f"{s}_arm").config.port for s in sides},
++            {s: getattr(self, f"{s}_arm").config.port for s in sides},
++        )
++        for side, arm in zip(sides, arms, strict=True):
++            getattr(leader, f"{side}_arm").config.port = serial[side]
++            arm.config.port = channels[side]
++            if arm.config.gripper_control_mode is GripperControlMode.MIT_IMPEDANCE:
++                arm.gripper_coordinates = station_gripper(side, channels[side], state_root)
++            logging.info("%s StarArm: %s -> %s", side, serial[side], channels[side])
++        self._stararm_reset = TeleopReset()
++
++    def connect(self, calibrate: bool = True) -> None:
++        if self._stararm_reset is not None and not self.is_connected:
++            self._stararm_reset.open()
++        super().connect(calibrate)
++
++    def disconnect(self) -> None:
++        try:
++            super().disconnect()
++        finally:
++            if self._stararm_reset is not None:
++                self._stararm_reset.close()
++
+     @property
+     def _motors_ft(self) -> dict[str, type]:
+         return {
+@@ -125,14 +184,41 @@ class BiRebotB601Follower(BimanualMixin, Robot):
      def action_features(self) -> dict[str, type]:
          return self._motors_ft
  
@@ -1768,6 +1856,15 @@ index e032bbf..2ea3374 100644
  
      @check_if_not_connected
      def send_action(self, action: RobotAction) -> RobotAction:
+@@ -145,6 +231,8 @@ class BiRebotB601Follower(BimanualMixin, Robot):
+ 
+         sent_action_left = self.left_arm.send_action(left_action)
+         sent_action_right = self.right_arm.send_action(right_action)
++        if self._stararm_reset is not None:
++            self._stararm_reset.poll(self)
+ 
+         return {
+             **{f"left_{k}": v for k, v in sent_action_left.items()},
 diff --git a/src/lerobot/robots/bi_rebot_b601_follower/teleop_startup.py b/src/lerobot/robots/bi_rebot_b601_follower/teleop_startup.py
 new file mode 100644
 index 0000000..72641f1
@@ -2273,10 +2370,59 @@ index 3a62ce4..892b5b5 100644
          "wrist_flex": (-90.0, 80.0),
          "wrist_yaw": (-90.0, 90.0),
 diff --git a/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py b/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py
-index 468280d..902edae 100644
+index 468280d..dbf1773 100644
 --- a/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py
 +++ b/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py
-@@ -289,13 +289,21 @@ class RebotB601Follower(Robot):
+@@ -17,6 +17,7 @@
+ import logging
+ import math
+ import time
++from dataclasses import replace
+ from functools import cached_property
+ from typing import TYPE_CHECKING, Any, cast
+ 
+@@ -85,6 +86,7 @@ class RebotB601Follower(Robot):
+         self.bus: MotorBridgeController | None = None
+         self.motors: dict = {}
+         self.motor_names = list(self._motor_can_ids)
++        self.gripper_coordinates = None
+         self.cameras = make_cameras_from_configs(config.cameras)
+         self._gripper_prev_target_pos: float | None = None
+         self._gripper_prev_target_vel: float | None = None
+@@ -139,6 +141,8 @@ class RebotB601Follower(Robot):
+     @check_if_already_connected
+     def connect(self, calibrate: bool = True) -> None:
+         self._validate_control_config()
++        if self.gripper_coordinates is not None:
++            self.gripper_coordinates.reset()
+         logger.info(
+             f"Connecting {self} on {self.config.port} "
+             f"(family={self.config.motor_family.value}, adapter={self.config.can_adapter})..."
+@@ -263,6 +267,9 @@ class RebotB601Follower(Robot):
+             unavailable = [motor_name for motor_name, state in states.items() if state is None]
+             if unavailable:
+                 raise RuntimeError(f"No motor feedback available for: {', '.join(unavailable)}.")
++            if self.gripper_coordinates is not None:
++                grip = states[GRIPPER_MOTOR]
++                states[GRIPPER_MOTOR] = replace(grip, pos=self.gripper_coordinates.opening(grip.pos))
+             return states
+         except Exception:
+             if self.config.gripper_control_mode is GripperControlMode.MIT_IMPEDANCE:
+@@ -270,9 +277,13 @@ class RebotB601Follower(Robot):
+             raise
+ 
+     def _public_to_motor_position(self, motor_name: str, position_deg: float) -> float:
++        if motor_name == GRIPPER_MOTOR and self.gripper_coordinates is not None:
++            position_deg *= self.gripper_coordinates.scale
+         return position_deg * self.profile.joint_directions[motor_name]
+ 
+     def _motor_to_public_position(self, motor_name: str, position_deg: float) -> float:
++        if motor_name == GRIPPER_MOTOR and self.gripper_coordinates is not None:
++            position_deg /= self.gripper_coordinates.scale
+         return position_deg / self.profile.joint_directions[motor_name]
+ 
+     def _public_to_motor_limits(self, motor_name: str, limits: tuple[float, float]) -> tuple[float, float]:
+@@ -289,13 +300,21 @@ class RebotB601Follower(Robot):
          }
  
      @check_if_not_connected
@@ -2300,7 +2446,7 @@ index 468280d..902edae 100644
              if getattr(cam, "use_rgb", True):
                  start = time.perf_counter()
                  obs_dict[cam_key] = cam.read_latest()
-@@ -308,6 +316,9 @@ class RebotB601Follower(Robot):
+@@ -308,6 +327,9 @@ class RebotB601Follower(Robot):
                  dt_ms = (time.perf_counter() - start) * 1e3
                  logger.debug(f"{self} read {cam_key} depth: {dt_ms:.1f}ms")
  
@@ -2310,8 +2456,15 @@ index 468280d..902edae 100644
          return obs_dict
  
      @check_if_not_connected
+@@ -460,4 +482,6 @@ class RebotB601Follower(Robot):
+             cam.disconnect()
+ 
+         self._reset_gripper_impedance_state()
++        if self.gripper_coordinates is not None:
++            self.gripper_coordinates.save()
+         logger.info(f"{self} disconnected.")
 diff --git a/src/lerobot/scripts/lerobot_record.py b/src/lerobot/scripts/lerobot_record.py
-index d02e644..fdee41f 100644
+index d02e644..abe0771 100644
 --- a/src/lerobot/scripts/lerobot_record.py
 +++ b/src/lerobot/scripts/lerobot_record.py
 @@ -89,11 +89,14 @@ lerobot-record \\
@@ -2573,7 +2726,18 @@ index d02e644..fdee41f 100644
              cfg.dataset.stamp_repo_id()
              num_cameras = len(robot.cameras)  # type: ignore[attr-defined]
              dataset = LeRobotDataset.create(
-@@ -537,6 +580,8 @@ def record(
+@@ -465,6 +508,10 @@ def record(
+ 
+         # Connect the teleoperator before the robot so the robot isn't left idle (and possibly
+         # tripping a firmware watchdog) during teleop init. Matches lerobot_teleoperate.py.
++        if isinstance(robot, bi_rebot_b601_follower.BiRebotB601Follower) and isinstance(
++            teleop, bi_rebot_102_leader.BiRebot102Leader
++        ):
++            robot.configure_stararm(teleop)
+         if teleop is not None:
+             teleop.connect()
+         robot.connect()
+@@ -537,6 +584,8 @@ def record(
                      continue
  
                  dataset.save_episode()
@@ -2583,7 +2747,7 @@ index d02e644..fdee41f 100644
                  # Close the window on the episode just saved.  The digest is emitted on
                  # the next episode's first tick, so the reset phase, `save_episode` and
 diff --git a/src/lerobot/scripts/lerobot_teleoperate.py b/src/lerobot/scripts/lerobot_teleoperate.py
-index 13b43c7..21ada38 100644
+index 13b43c7..a105556 100644
 --- a/src/lerobot/scripts/lerobot_teleoperate.py
 +++ b/src/lerobot/scripts/lerobot_teleoperate.py
 @@ -80,6 +80,7 @@ lerobot-teleoperate \
@@ -2636,7 +2800,7 @@ index 13b43c7..21ada38 100644
  ):
      """
      This function continuously reads actions from a teleoperation device, processes them through optional
-@@ -203,6 +225,19 @@ def teleop_loop(
+@@ -203,6 +225,21 @@ def teleop_loop(
      # only.  The live readout below is the instantaneous rate; the timer adds the
      # warning when the loop cannot keep up and the summary of where the time went.
      timer = CycleTimer(fps, records_data=False)
@@ -2646,17 +2810,19 @@ index 13b43c7..21ada38 100644
 +    )
 +    if stararm_session:
 +        startup = TeleopStartup(robot, fps)
++        logging.info("StarArm mapping: %s", "crossed" if teleop.swap_arms else "direct")
++    previous_sent = None
 +    trace_key = f"{trace_joint}.pos" if trace_joint is not None else None
 +    if trace_joint is not None:
 +        side, joint = trace_joint.split("_", 1)
 +        arm = getattr(robot, f"{side}_arm")
-+        leader_arm = getattr(teleop, f"{side}_arm")
++        leader_arm = teleop.source_arm(side)
 +        native_direction = arm.profile.joint_directions[joint]
 +        lower_deg, upper_deg = arm.config.joint_limits[joint]
      start = time.perf_counter()
      try:
          while True:
-@@ -211,6 +246,8 @@ def teleop_loop(
+@@ -211,13 +248,22 @@ def teleop_loop(
  
              with timer.section("observe"):
                  obs = robot.get_observation()
@@ -2665,8 +2831,13 @@ index 13b43c7..21ada38 100644
  
                  if robot.name == "unitree_g1":
                      teleop.send_feedback(obs)
-@@ -218,6 +255,8 @@ def teleop_loop(
+ 
              with timer.section("teleop"):
++                if stararm_session and teleop.refresh_mapping():
++                    startup = TeleopStartup(robot, fps)
++                    if trace_key:
++                        leader_arm = teleop.source_arm(side)
++                    logging.info("StarArm mapping: %s", "crossed" if teleop.swap_arms else "direct")
                  # Get teleop action
                  raw_action = teleop.get_action()
 +                if trace_key:
@@ -2674,24 +2845,27 @@ index 13b43c7..21ada38 100644
  
                  # Process teleop action through pipeline
                  teleop_action = teleop_action_processor((raw_action, obs))
-@@ -227,7 +266,15 @@ def teleop_loop(
+@@ -227,7 +273,18 @@ def teleop_loop(
  
              with timer.section("send"):
                  # Send processed action to robot (robot_action_processor.to_output should return RobotAction)
 -                _ = robot.send_action(robot_action_to_send)
 +                if startup is not None:
-+                    robot_action_to_send = startup.next_action(robot_action_to_send, obs, time.perf_counter())
++                    origin = obs if previous_sent is None else previous_sent
++                    robot_action_to_send = startup.next_action(robot_action_to_send, origin, time.perf_counter())
 +                if trace_key:
 +                    in_startup = startup is not None
 +                    requested_deg = float(robot_action_to_send[trace_key])
 +                sent = robot.send_action(robot_action_to_send)
++                if stararm_session:
++                    previous_sent = sent
 +                displayed_action = sent if stararm_session else teleop_action
 +                if startup is not None and startup.accept_sent(sent):
 +                    startup = None
  
              # A sim robot stops when its episode ends: start a new one, without counting the reset as loop time.
              if episode_ended(robot):
-@@ -239,19 +286,45 @@ def teleop_loop(
+@@ -239,19 +296,45 @@ def teleop_loop(
                      # Process robot observation through pipeline
                      obs_transition = robot_observation_processor(obs)
  
@@ -2742,7 +2916,18 @@ index 13b43c7..21ada38 100644
  
              timer.wait()
              loop_s = time.perf_counter() - loop_start
-@@ -303,6 +376,7 @@ def teleoperate(cfg: TeleoperateConfig):
+@@ -288,6 +371,10 @@ def teleoperate(cfg: TeleoperateConfig):
+         teleop, robot
+     )
+ 
++    if isinstance(robot, bi_rebot_b601_follower.BiRebotB601Follower) and isinstance(
++        teleop, bi_rebot_102_leader.BiRebot102Leader
++    ):
++        robot.configure_stararm(teleop)
+     teleop.connect()
+     robot.connect()
+ 
+@@ -303,6 +390,7 @@ def teleoperate(cfg: TeleoperateConfig):
              robot_action_processor=robot_action_processor,
              robot_observation_processor=robot_observation_processor,
              display_compressed_images=display_compressed_images,
@@ -2848,6 +3033,75 @@ index 1b7b53f..bdd6b78 100644
      register_third_party_plugins()
      if _remote_target_in_argv():
          # The policy device is resolved on the remote pod, not here, so silence the
+diff --git a/src/lerobot/teleoperators/bi_rebot_102_leader/bi_rebot_102_leader.py b/src/lerobot/teleoperators/bi_rebot_102_leader/bi_rebot_102_leader.py
+index ebaf6e9..61e9f2e 100644
+--- a/src/lerobot/teleoperators/bi_rebot_102_leader/bi_rebot_102_leader.py
++++ b/src/lerobot/teleoperators/bi_rebot_102_leader/bi_rebot_102_leader.py
+@@ -42,6 +42,8 @@ class BiRebot102Leader(BimanualMixin, Teleoperator):
+     def __init__(self, config: BiRebot102LeaderConfig):
+         super().__init__(config)
+         self.config = config
++        self.swap_arms = config.swap_arms
++        self.mapping_reader = None
+ 
+         left_arm_config = RebotArm102LeaderTeleopConfig(
+             id=f"{config.id}_left" if config.id else None,
+@@ -77,12 +79,25 @@ class BiRebot102Leader(BimanualMixin, Teleoperator):
+     def feedback_features(self) -> dict[str, type]:
+         return {}
+ 
++    def source_arm(self, side: str) -> RebotArm102Leader:
++        return self.left_arm if (side == "left") != self.swap_arms else self.right_arm
++
++    def refresh_mapping(self) -> bool:
++        if self.mapping_reader is None:
++            return False
++        requested = self.mapping_reader()
++        if not isinstance(requested, bool) or requested == self.swap_arms:
++            return False
++        self.swap_arms = requested
++        return True
++
+     @check_if_not_connected
+     def get_action(self) -> RobotAction:
+-        action_dict = {}
+-        action_dict.update({f"left_{k}": v for k, v in self.left_arm.get_action().items()})
+-        action_dict.update({f"right_{k}": v for k, v in self.right_arm.get_action().items()})
+-        return action_dict
++        return {
++            f"{side}_{key}": value
++            for side in ("left", "right")
++            for key, value in self.source_arm(side).get_action().items()
++        }
+ 
+     def send_feedback(self, feedback: dict[str, float]) -> None:
+         raise NotImplementedError("Feedback is not implemented for the reBot Arm 102 leader.")
+diff --git a/src/lerobot/teleoperators/bi_rebot_102_leader/config_bi_rebot_102_leader.py b/src/lerobot/teleoperators/bi_rebot_102_leader/config_bi_rebot_102_leader.py
+index 2503b10..dc75a22 100644
+--- a/src/lerobot/teleoperators/bi_rebot_102_leader/config_bi_rebot_102_leader.py
++++ b/src/lerobot/teleoperators/bi_rebot_102_leader/config_bi_rebot_102_leader.py
+@@ -14,7 +14,7 @@
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
+ 
+-from dataclasses import dataclass
++from dataclasses import dataclass, field
+ 
+ from ..config import TeleoperatorConfig
+ from ..rebot_102_leader import RebotArm102LeaderConfig
+@@ -25,5 +25,10 @@ from ..rebot_102_leader import RebotArm102LeaderConfig
+ class BiRebot102LeaderConfig(TeleoperatorConfig):
+     """Configuration class for the bimanual reBot Arm 102 leader teleoperator."""
+ 
+-    left_arm_config: RebotArm102LeaderConfig
+-    right_arm_config: RebotArm102LeaderConfig
++    left_arm_config: RebotArm102LeaderConfig = field(
++        default_factory=lambda: RebotArm102LeaderConfig(port="auto")
++    )
++    right_arm_config: RebotArm102LeaderConfig = field(
++        default_factory=lambda: RebotArm102LeaderConfig(port="auto")
++    )
++    swap_arms: bool = False
 diff --git a/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py b/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py
 index e557991..5c336dc 100644
 --- a/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py
@@ -3839,7 +4093,7 @@ index 0000000..49a4ebe
 +    assert loaded.dtype == np.float32
 +    np.testing.assert_allclose(loaded, [[0, 0.2001, 0.5]] * 2, atol=1e-7)
 diff --git a/tests/robots/test_rebot_b601_follower.py b/tests/robots/test_rebot_b601_follower.py
-index d722bbb..d5b0ebb 100644
+index d722bbb..9485dc7 100644
 --- a/tests/robots/test_rebot_b601_follower.py
 +++ b/tests/robots/test_rebot_b601_follower.py
 @@ -225,7 +225,7 @@ def test_rs_defaults_are_selected():
@@ -3873,6 +4127,52 @@ index d722bbb..d5b0ebb 100644
  def test_rs_calibration_converts_public_joint_limits_to_motor_coordinates():
      with (
          _connected(MotorFamily.RS) as robot,
+@@ -471,6 +486,45 @@ def test_rs_gripper_reuses_relative_limit_feedback():
+         robot.bus.poll_feedback_once.assert_called_once()
+ 
+ 
++def test_stararm_resolves_ports_without_changing_follower_control(monkeypatch):
++    import sys
++
++    ports = MagicMock()
++    ports.resolve_teleop_ports.return_value = (
++        {"left": "/dev/ttyUSB2", "right": "/dev/ttyUSB3"},
++        {"left": "can3", "right": "can2"},
++    )
++    monkeypatch.setenv("REBOT_RUNTIME_ROOT", "/fake")
++    monkeypatch.setitem(sys.modules, "ax4lab_stararm", MagicMock())
++    monkeypatch.setitem(sys.modules, "ax4lab_stararm.teleop_ports", ports)
++    monkeypatch.setitem(sys.modules, "ax4lab_stararm.teleop_reset", MagicMock())
++    monkeypatch.setitem(sys.modules, "ax4lab_stararm.teleop_gripper", MagicMock())
++    with patch(f"{_MODULE}.require_package", lambda *a, **kw: None):
++        pair = BiRebotB601Follower(
++            BiRebotB601FollowerConfig(
++                left_arm_config=RebotB601FollowerConfig(port="can1", motor_family="rs"),
++                right_arm_config=RebotB601FollowerConfig(port="can0", motor_family="rs"),
++            )
++        )
++        leader = MagicMock()
++        pair.configure_stararm(leader)
++        assert leader.left_arm.config.port == "/dev/ttyUSB2"
++        assert pair.left_arm.config.port == "can3"
++        assert pair.right_arm.config.port == "can2"
++        assert leader.right_arm.config.port == "/dev/ttyUSB3"
++        assert pair._stararm_reset is not None
++
++
++def test_stararm_follower_position_tracking_has_no_arm_feedforward():
++    with _connected(MotorFamily.RS) as robot:
++        action = {f"{joint}.pos": -10.0 for joint in JOINT_NAMES[:-1]}
++        assert robot.send_action(action) == action
++        for joint in JOINT_NAMES[:-1]:
++            assert robot.motors[joint].send_mit.call_args.args == pytest.approx(
++                (math.radians(10.0), 0.0, RS_PROFILE.mit_kp[joint], RS_PROFILE.mit_kd[joint], 0.0)
++            )
++
++
+ def test_rs_gripper_disables_torque_after_feedback_failure():
+     with _connected(MotorFamily.RS) as robot:
+         gripper = robot.motors["gripper"]
 diff --git a/tests/scripts/test_b601_recording_times.py b/tests/scripts/test_b601_recording_times.py
 new file mode 100644
 index 0000000..d3fa238
@@ -3991,10 +4291,10 @@ index 0000000..d3fa238
 +        assert np.all(times[:, 0] <= times[:, 1]) and np.all(np.diff(times[:, 1]) > 0)
 diff --git a/tests/scripts/test_rebot_joint_trace.py b/tests/scripts/test_rebot_joint_trace.py
 new file mode 100644
-index 0000000..b132799
+index 0000000..8ad2542
 --- /dev/null
 +++ b/tests/scripts/test_rebot_joint_trace.py
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,103 @@
 +from types import SimpleNamespace
 +from unittest.mock import Mock, patch
 +
@@ -4019,6 +4319,9 @@ index 0000000..b132799
 +    robot.send_action.side_effect = lambda action: {key: max(-170.0, action[key])}
 +    teleop = Mock(spec=cli.bi_rebot_102_leader.BiRebot102Leader)
 +    teleop.right_arm = Mock()
++    teleop.swap_arms = False
++    teleop.refresh_mapping.return_value = False
++    teleop.source_arm.return_value = teleop.right_arm
 +    teleop.right_arm.joint_sample.return_value = {
 +        "servo_raw_deg": -179.8,
 +        "servo_unwrapped_deg": 180.2,
@@ -4097,10 +4400,10 @@ index 0000000..b132799
 +    assert leader.joint_sample("shoulder_lift") == {**sample, "leader_fresh": 0}
 diff --git a/tests/scripts/test_rebot_teleop_startup.py b/tests/scripts/test_rebot_teleop_startup.py
 new file mode 100644
-index 0000000..c4750ea
+index 0000000..eeff53f
 --- /dev/null
 +++ b/tests/scripts/test_rebot_teleop_startup.py
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,98 @@
 +from itertools import pairwise
 +from types import SimpleNamespace
 +from unittest.mock import Mock
@@ -4112,7 +4415,7 @@ index 0000000..c4750ea
 +from lerobot.scripts import lerobot_teleoperate as cli
 +
 +
-+def drive(monkeypatch, goals, times, initial, name="bi_rebot_102_leader", shoulder_range=(-170, 0)):
++def drive(monkeypatch, goals, times, initial, name="bi_rebot_102_leader", shoulder_range=(-170, 0), swap_at=None):
 +    keys = ("left_shoulder_lift.pos", "right_gripper.pos")
 +    pose = dict(zip(keys, initial, strict=True))
 +    sends = []
@@ -4131,6 +4434,8 @@ index 0000000..c4750ea
 +    robot.send_action.side_effect = send
 +    teleop = Mock(spec=cli.bi_rebot_102_leader.BiRebot102Leader) if name == "bi_rebot_102_leader" else Mock()
 +    teleop.name = name
++    teleop.swap_arms = False
++    teleop.refresh_mapping.side_effect = lambda: len(sends) == swap_at
 +    teleop.left_arm = SimpleNamespace(config=SimpleNamespace(joint_ranges={"shoulder_lift": shoulder_range}))
 +    teleop.right_arm = SimpleNamespace(config=SimpleNamespace(joint_ranges={"gripper": (-270, 0)}))
 +    goals = iter(goals)
@@ -4175,6 +4480,15 @@ index 0000000..c4750ea
 +    assert drive(monkeypatch, [(-30, -90)], [1], (-60, -30), "other") == [(-30, -90)]
 +
 +
++def test_live_swap_restarts_blending_from_last_sent_pose(monkeypatch):
++    goals = [(-30, -90)] * 150 + [(-105, -15)] * 180
++    times = [(i + 1) / 30 for i in range(len(goals))]
++    poses = drive(monkeypatch, goals, times, (-60, -30), swap_at=150)
++    assert poses[149] == poses[150] == (-30, -90)
++    assert all(0 <= a[0] - b[0] <= 1.00001 for a, b in pairwise(poses[150:]))
++    assert poses[-1] == (-105, -15)
++
++
 +@pytest.mark.parametrize("invalid", [float("nan"), float("inf"), 90.0])
 +def test_invalid_start_angle_stops_alignment(monkeypatch, invalid):
 +    with pytest.raises(ValueError, match="left_shoulder_lift"):
@@ -4189,10 +4503,41 @@ index 0000000..c4750ea
 +    assert poses[0] == (-85, -30)
 +    assert [angle for angle, _ in poses[-len(samples) :]] == pytest.approx(samples)
 diff --git a/tests/teleoperators/test_rebot_102_leader.py b/tests/teleoperators/test_rebot_102_leader.py
-index aaf986a..02f3e24 100644
+index aaf986a..c2a8443 100644
 --- a/tests/teleoperators/test_rebot_102_leader.py
 +++ b/tests/teleoperators/test_rebot_102_leader.py
-@@ -100,3 +100,41 @@ def test_bimanual_prefixes_features():
+@@ -89,6 +89,30 @@ def test_send_feedback_not_implemented(leader):
+         leader.send_feedback({})
+ 
+ 
++def test_swap_routes_joints_and_grippers_together_without_reopening_devices():
++    with patch(f"{_MODULE}.require_package", lambda *a, **kw: None):
++        teleop = BiRebot102Leader(BiRebot102LeaderConfig(
++            left_arm_config=RebotArm102LeaderConfig(port="/dev/null0"),
++            right_arm_config=RebotArm102LeaderConfig(port="/dev/null1"),
++            swap_arms=True,
++        ))
++    left, right = MagicMock(is_connected=True), MagicMock(is_connected=True)
++    left.get_action.return_value = {"wrist_roll.pos": 10, "gripper.pos": -40}
++    right.get_action.return_value = {"wrist_roll.pos": 12, "gripper.pos": -90}
++    teleop.left_arm, teleop.right_arm = left, right
++    assert teleop.get_action() == {
++        "left_wrist_roll.pos": 12, "left_gripper.pos": -90,
++        "right_wrist_roll.pos": 10, "right_gripper.pos": -40,
++    }
++    teleop.mapping_reader = MagicMock(side_effect=[None, True, False, False])
++    assert [teleop.refresh_mapping() for _ in range(4)] == [False, False, True, False]
++    assert teleop.get_action()["left_gripper.pos"] == -40
++    assert teleop.get_action()["right_wrist_roll.pos"] == 12
++    for arm in (left, right):
++        arm.connect.assert_not_called()
++        arm.disconnect.assert_not_called()
++
++
+ def test_bimanual_prefixes_features():
+     with patch(f"{_MODULE}.require_package", lambda *a, **kw: None):
+         cfg = BiRebot102LeaderConfig(
+@@ -100,3 +124,41 @@ def test_bimanual_prefixes_features():
      assert any(k.startswith("right_") for k in teleop.action_features)
      assert "left_gripper.pos" in teleop.action_features
      assert "right_gripper.pos" in teleop.action_features

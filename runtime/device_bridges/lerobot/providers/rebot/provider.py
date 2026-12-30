@@ -4,6 +4,7 @@ import math
 import os
 import re
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import subprocess
 import sys
 import time
@@ -57,6 +58,43 @@ class RebotProvider:
         # Re-read the atomic local profile after offline activation/rollback.
         return self._paths or resolve_paths()
 
+    def isaac_resources(self):
+        """Use the same local Isaac installation as the dual-arm scene viewer."""
+        paths = self.paths
+        try:
+            settings = json.loads((paths.workcell_state_root / 'connections.json').read_text())
+        except (OSError, ValueError):
+            settings = {}
+        sim = Path(settings.get('isaac_root') or Path.home() / 'IsaacSim').expanduser()
+        executable = getattr(self.config, 'isaac_sim_python', '') or sim / 'python.sh'
+        lab = getattr(self.config, 'isaac_lab_path', '') or Path.home() / 'IsaacLab'
+        stage = paths.workcell_root / 'exports/isaac/workcell.usda'
+        return {'isaac_sim_python': str(executable) if Path(executable).is_file() else '',
+                'isaac_lab_path': str(lab) if Path(lab).is_dir() else '',
+                'stage_path': str(stage) if stage.is_file() else ''}
+
+    def export_isaac_lab(self, snapshot):
+        """Build a versioned stage from one world snapshot, without launching Kit."""
+        paths = self.paths
+        resources = self.isaac_resources()
+        python = resources['isaac_sim_python']
+        script = paths.runtime_root / 'integrations/ax4lab/isaac_lab_workcell.py'
+        if not python or not script.is_file():
+            raise ValueError('Configure Isaac Sim Python and install the B601 workcell integration.')
+        revision, beds = snapshot['revision'], snapshot.get('bed_revision', 0)
+        output = paths.runtime_root / '.runtime/workcell-scene/lab'
+        stage = output / f'workcell-r{revision}-b{beds}.usda'
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / 'scene.json'
+            source.write_text(json.dumps(snapshot))
+            result = subprocess.run(
+                [python, str(script), '--scene-url', source.as_uri(), '--virtual-lab', str(paths.workcell_root),
+                 '--output', str(output), '--export-only'], cwd=paths.runtime_root, capture_output=True,
+                text=True, timeout=90, env={k: v for k, v in os.environ.items() if k not in ('PYTHONPATH', 'PYTHONHOME')})
+        if result.returncode or not stage.is_file():
+            raise ValueError('Isaac Lab export failed. ' + (result.stderr or result.stdout)[-500:])
+        return {**resources, 'stage_path': str(stage), 'revision': revision, 'bed_revision': beds}
+
     def capabilities(self) -> dict:
         root = self.paths.runtime_root
         return {
@@ -73,17 +111,21 @@ class RebotProvider:
             'endpoints': {
                 'status':'/api/manipulation/status', 'services':'/api/manipulation/services',
                 'tasks':'/api/manipulation/tasks', 'receipts':'/api/manipulation/receipts',
+                'skills':'/api/manipulation/skills', 'skills_ui':'/manipulation/tasks/physical-skills.js',
+                'runs':'/api/manipulation/runs',
                 'service_action':'/api/manipulation/services/{id}/{action}',
                 'can':'/api/manipulation/can', 'can_on':'/api/manipulation/can/on',
                 'cameras':'/api/manipulation/grasp/cameras', 'models':'/api/manipulation/grasp/models/status',
                 'stls':'/api/manipulation/grasp/stls', 'recovery':'/api/manipulation/mtc/recovery',
                 'workcell':'/api/manipulation/workcell/scene', 'beds':'/api/manipulation/workcell/beds',
+                'isaac_lab':'/api/manipulation/workcell/isaac-lab',
             },
             'services': [
                 {'id':'planning','label':'MoveIt / RViz','actions':['start','stop','status','rviz']},
                 {'id':'tasks','label':'Task console','actions':['start','stop','status']},
                 {'id':'vision','label':'Vision workers','actions':['start','stop','status']},
                 {'id':'workcell','label':'Workcell service','actions':['start','stop','status']},
+                {'id':'isaac','label':'Isaac Sim','actions':['start','stop','status']},
             ],
             'source_available': (root / 'tools/planning.py').is_file(),
             'task_ui_available': (root / 'console/web/dist/index.html').is_file(),
@@ -420,6 +462,8 @@ class RebotProvider:
                     options["grasp_backend"] = last["grasp_backend"]
         started = time.time()
         result = self.service_action(service_id, 'start', options)
+        if result.get('failure_code') == 'RS_FEEDBACK_ONLY':
+            return result
         if result.get('not_dispatched') is True:
             return {'success':False, 'service':service_id, 'not_dispatched':True, 'message':result['message']}
         if (service_id == 'planning' and result.get('success') is False and result.get('returncode') == 1
@@ -444,10 +488,13 @@ class RebotProvider:
             raise ValueError('Unsupported Rebot service action')
         root=self.paths.runtime_root
         script = {'planning':root/'tools/planning.py', 'tasks':root/'console/rebot-tasks',
-                  'vision':root/'tools/grasp_search_cli.py', 'workcell':self.paths.workcell_root/'scene_cli.py'}[service_id]
+                  'vision':root/'tools/grasp_search_cli.py', 'workcell':self.paths.workcell_root/'scene_cli.py',
+                  'isaac':self.paths.workcell_root/'scene_cli.py'}[service_id]
+        # The scene owner has separate commands for the viewer and the workcell.
+        command = {'start': 'isaac', 'stop': 'isaac-stop', 'status': 'status'}[action] if service_id == 'isaac' else action
         # Host lifecycle scripts use ROS and Linux process APIs independent of the ML environment.
         host = Path('/usr/bin/python3')
-        args=[str(host) if host.is_file() else sys.executable,str(script),action]
+        args=[str(host) if host.is_file() else sys.executable,str(script),command]
         if service_id == 'planning' and action == 'start' and payload.get('auto_reset_errors') is False:
             args += ['--no-auto-reset-errors']
         if service_id == 'planning' and action == 'start' and payload.get('headless') is True:
@@ -464,15 +511,31 @@ class RebotProvider:
         if service_id == "vision" and action == "start" and payload.get("grasp_backend") in (
                 "graspnet", "yolo_obb", "yolo_foundationpose"):
             args += ["--grasp-backend", payload["grasp_backend"]]
-        if action == "start" and service_id in {"planning", "vision", "tasks", "workcell"}:
+        if action == "start" and service_id in {"planning", "vision", "tasks", "workcell", "isaac"}:
             args = _session_command(args)
         env=os.environ.copy()
         env['PYTHONPATH']=str(root)+os.pathsep+env.get('PYTHONPATH','')
+        started = time.time()
         try:
             run=subprocess.run(args,cwd=root,env=env,capture_output=True,text=True,timeout=320)
         except subprocess.TimeoutExpired:
             return {'success':False,'service':service_id,'action':action,'outcome':'unknown',
                     'message':'Lifecycle acknowledgement timed out; inspect service status before retrying.'}
+        # The planning CLI holds the lifecycle lock while it confirms both
+        # drives are off. This is a failed start, not a no-dispatch claim.
+        if service_id == 'planning' and action == 'start' and run.returncode == 3:
+            tail = run.stderr.splitlines()[-1:]
+            if tail and tail[0].startswith('RS_FEEDBACK_ONLY: '):
+                try:
+                    failure = json.loads(tail[0].split(': ', 1)[1])
+                except ValueError:
+                    failure = None
+                if (isinstance(failure, dict) and type(failure.get('pid')) is int and failure['pid'] > 1
+                        and isinstance(failure.get('message'), str) and failure['message']):
+                    return dict(success=False, service='planning', outcome='startup_failed',
+                                failure_code='RS_FEEDBACK_ONLY', message=failure['message'],
+                                startup_failure=dict(controller_pid=failure['pid'], attempt_started=started,
+                                                     failed_at=time.time(), feedback_only=True, container_running=False))
         # Only this explicit pre-owner failure can conclude that no motor
         # command was sent. A generic nonzero exit or timeout is inconclusive.
         if service_id == 'planning' and action == 'start' and run.returncode == 2:

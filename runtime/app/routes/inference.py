@@ -74,6 +74,7 @@ def install_inference(app: FastAPI, services):
         service = services._llm_connections()
         result['registered_models'] = await service.local_models_public()
         result['local_roles'] = service.public()['profiles']['vllm']
+        result['pending_action'] = service.model_action
         return result
 
     @app.post('/api/runtime/llm-connections/models/discover')
@@ -117,8 +118,9 @@ def install_inference(app: FastAPI, services):
     async def post_runtime_model_load(req: RuntimeModelRequest) -> dict[str, object]:
         """Load the selected endpoint's server management target."""
         try:
-            async with services._llm_connections().lifecycle('load'):
-                return await services.controller.load_runtime_model(req.reference())
+            reference = req.reference()
+            async with services._llm_connections().lifecycle('load', reference):
+                return await services.controller.load_runtime_model(reference)
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from None
 
@@ -126,8 +128,9 @@ def install_inference(app: FastAPI, services):
     async def post_runtime_model_unload(req: RuntimeModelRequest) -> dict[str, object]:
         """Unload the selected endpoint's server management target."""
         try:
-            async with services._llm_connections().lifecycle('unload'):
-                return await services.controller.unload_runtime_model(req.reference())
+            reference = req.reference()
+            async with services._llm_connections().lifecycle('unload', reference):
+                return await services.controller.unload_runtime_model(reference)
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from None
 

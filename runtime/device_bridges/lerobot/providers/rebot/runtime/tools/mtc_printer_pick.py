@@ -2,6 +2,7 @@
 from contextlib import ExitStack
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from types import SimpleNamespace
 import copy
 import json
 import math
@@ -19,12 +20,12 @@ from grasp_pick import copy_robot_state, platen_jaw_extent, read_robot_state
 from rebot_vr_mock.specimen_verification import VerificationStopped
 from grasp_search_surfaces import BED_ZERO_MM
 from graspnet_mtc_pick import plan_segments
-from specimen_face_grasp import specimen_face_choices
+from specimen_face_grasp import PRINTER_PREFERRED_BITE_M, specimen_face_choices
 from held_route_bridge import environment_snapshot
 from moveit_motion import rviz_planning_scaling
 from mtc_transfer import confirm_start, native_support, set_phase
 from printer_graspnet import prepare, register_observation
-from printer_wrist_bed import (FRONT_Y, ROOT, PrinterObservation, _checked_layout, _printer,
+from printer_wrist_bed import (ROOT, PrinterObservation, _checked_layout, _printer,
                               _PrinterPlanningView, _require_view, plan_observation)
 from rebot_vr_mock.foundation_grasp import load_result
 from rebot_vr_mock.grasp_geometry import fk, grasp_targets
@@ -42,6 +43,18 @@ class PlatenContactDoesNotFit(RuntimeError):
     """Only this planned contact misses the specimen with the jaws open."""
 
 
+class PlatenOverlap(RuntimeError):
+    """An additional return overlaps the static payload before route planning."""
+
+
+class PlatenEdgeUncertain(RuntimeError):
+    """A low, irregular edge near the part may also obstruct the next release."""
+
+
+class PlatenContactUncertain(RuntimeError):
+    """The current image could not support either contact source."""
+
+
 def d555_layout(printer):
     layout = _checked_layout(ROOT, printer)
     entity = next(e for e in layout['entities'] if e['id'] == printer)
@@ -52,6 +65,14 @@ def d555_layout(printer):
 
 def refresh_printer_frame(node, side, folder, meta, view, layout, printer):
     """Re-expose a noisy entrance at the same view, before any inference or pickup."""
+    from printer_contact_frame import record_frame
+
+    def selected():
+        if meta.get('side') == side:
+            frame = record_frame(ROOT, layout, printer, meta, entrance, capture=folder)
+            return dict(meta, printer_frame=frame)
+        return meta
+
     # The D405 stream timestamps the RGB + depth pair at receipt. Legacy
     # observations without a stream timestamp still follow their original path.
     if 'frame_received_time' not in meta:
@@ -64,13 +85,13 @@ def refresh_printer_frame(node, side, folder, meta, view, layout, printer):
         entrance = registered['entrance_registration']
         noisy = entrance.get('edge_spread_m', 0.) > .005
         if not noisy and not attempts:
-            return meta
+            return selected()
         attempts.append(dict(frame_received_time=meta['frame_received_time'],
                              entrance=entrance, attempt=index+1))
         report = folder.with_name(folder.name + '-captures.json')
         report.write_text(json.dumps(attempts, indent=2, allow_nan=False))
         if not noisy or index == 2:
-            return meta
+            return selected()
         view.require_current_surface()
         confirm_start(node, meta, initial, physical=True)
         # Retain rejected RGB, depth and transforms. Keep the current frame at
@@ -97,10 +118,11 @@ def graspnet_observation(node, folder, region, layout, measurement, printer, ref
     np.save(folder / 'target-mask.npy', mask)
     publish_target(node, folder, mask, camera)
     set_phase(node, 'INFER', f'{node.side}: loaded GraspNet on D405 depth')
-    node.subprocess([str(node.a.runtime / 'venv/bin/python'), str(ROOT / 'tools/graspnet_infer.py'),
+    argv = [str(node.a.runtime / 'venv/bin/python'), str(ROOT / 'tools/graspnet_infer.py'),
                      '--runtime', str(node.a.runtime), '--capture', str(folder),
                      '--target-mask', str(folder / 'target-mask.npy'), '--yaw-samples', '12',
-                     '--sample-tilts'], 90)
+                     '--sample-tilts']
+    node.subprocess(argv, 90)
     node.candidates = []
     for grasp in np.load(folder / 'grasps.npy', allow_pickle=False):
         try:
@@ -141,7 +163,7 @@ def graspnet_choices(node, region, reference, specimen, depth_points, fixed_plac
             return node.pick_candidate_batch(targets, ik_reference)
         reachable.batch = batch
     platen_points = platen_contacts = None
-    if region.surface == 'utm_platen' and node.side == 'right':
+    if region.surface == 'utm_platen':
         xyz, _, mask = node.fused
         platen_points = xyz[mask]
         platen_contacts = node.capture_frames[0].get('platen_contacts')
@@ -185,12 +207,42 @@ def platen_observation(node, folder, region, reference):
     return graspnet_choices(node, region, reference, specimen, int(node.fused[2].sum()))
 
 
+def reset_platen_observation(node, folder, region, reference):
+    """Use the disposal task's D405 / GraspNet path before the setdown hint."""
+    from utm_setdown import coordinate_pick
+    try:
+        result = platen_observation(node, folder, region, reference)
+    except (ValueError, RuntimeError) as error:
+        if str(error) not in ('Multiple bodies have GraspNet contacts',
+                              'No GraspNet candidate on the UTM platen',
+                              'GraspNet contact not supported by specimen',
+                              'No unambiguous GraspNet contact on the platen specimen'):
+            raise
+        fallback = coordinate_pick(node, region, str(error))
+        if fallback is None:
+            # Contact assignment can fail before a single component is
+            # selected. There is no usable obstacle list at this boundary.
+            raise PlatenContactUncertain(str(error)) from error
+        return fallback
+    from utm_setdown import release_choices
+    specimen, choices, targets, depth_points = result
+    reverse, poses = release_choices(node, region, observation=node.specimen_world,
+                                     start=max(targets, default=-1) + 1)
+    if reverse:
+        targets.update(poses)
+        node.log('UTM_RELEASE_APPROACH', tcp_m=poses[reverse[0]['index']][1][:3,3].tolist(),
+                 alternatives=len(choices))
+    return specimen, reverse + choices, targets, depth_points
+
+
 def platen_lift(box, dimensions, bounds):
     """Choose the vertical leg before withdrawing toward the base."""
     from grasp_pick import platen_lift_clear
     rise = .005
     if platen_lift_clear(box, dimensions, bounds, rise=rise + .005):
         return rise
+    if not platen_lift_clear(box, dimensions, bounds, rise=0.):
+        raise PlatenOverlap('Platen obstacle overlaps the specimen before lift')
     raise RuntimeError('Insufficient clearance above the specimen for platen withdrawal')
 
 
@@ -315,9 +367,34 @@ def placement_candidates(node, candidates, targets):
             _, tcp, _, gap = targets[choice['index']]
             cost = grasp_alignment_cost(tcp, node.specimen_world)
             offset = abs(float((tcp[:3, 3] - world[:3, 3]) @ tcp[:3, 0]))
-            return (round(cost, 5), -gap, abs(offset - .012) > .0001)
+            return (round(cost, 5), -gap, abs(offset - PRINTER_PREFERRED_BITE_M) > .0001)
         retained.sort(key=preference)
     return retained
+
+
+def _printer_bite_groups(candidates, targets, box, *, reorient=False):
+    """Race the shallow contacts first, preserving indices and order in each queue."""
+    preferred, remaining = [], []
+    for choice in candidates:
+        tcp = targets[choice['index']][1]
+        # Insertion is along the inclined TCP axis, not along world X.
+        bite = float((tcp[:3, 3] - box[:3, 3]) @ tcp[:3, 0])
+        if math.isclose(bite, PRINTER_PREFERRED_BITE_M, abs_tol=1e-6):
+            preferred.append(choice)
+        else:
+            remaining.append(choice)
+    if reorient:
+        # A diagonal initial grasp can square itself up between the fingers,
+        # invalidating the otherwise correct, preplanned table regrasp.
+        # Race the face-aligned contacts first. Keep all other candidates.
+        aligned, oblique = [], []
+        for choice in preferred + remaining:
+            jaw = targets[choice['index']][1][:3, 1]
+            face = np.max(np.abs(box[:3, :2].T @ jaw))
+            (aligned if face >= math.cos(math.radians(5)) else oblique).append(choice)
+        if aligned and oblique:
+            return aligned, oblique
+    return (preferred, remaining) if preferred else (remaining, [])
 
 
 class _ContinuationView:
@@ -411,15 +488,118 @@ def _connected_solver(node, job, specimen, scene, candidates, allowed, physical,
     return prepare
 
 
-def specimen_route(node, observation, view, measurement, scaling, *, capture, physical, vision_backend='graspnet', mtc=None,
-                   continuation=None, home_pending=None, held_goal=None, scene_pending=None):
+class _ContactPlanningView:
+    """Cancel only the speculative route if its parallel contact task fails."""
+    def __init__(self, view, stop, contact):
+        self.view = view
+        self.stop_event = SimpleNamespace(is_set=lambda: stop.is_set() or (
+            contact.done() and (contact.cancelled() or contact.exception() is not None)))
+
+    def __getattr__(self, name):
+        return getattr(self.view, name)
+
+
+def _pickup_segments(view, stop, contact, **goals):
+    if contact is None:
+        return plan_segments(view, 'printer_pick_home', **goals)
+    if contact.done():
+        contact.result()
+    try:
+        return plan_segments(_ContactPlanningView(view, stop, contact), 'printer_pick_home', **goals)
+    finally:
+        # The worker reports cancellation. Preserve the actual contact failure
+        # for recovery and never mark the shared job stop event.
+        if contact.done():
+            contact.result()
+
+
+class HomeDeparture:
+    """Share one planned HOME endpoint between empty motion and the pickup solver."""
+    sent = False
+    reached = False
+
+    def start(self, pool, node, view, observation, physical, scene_pending, home_pending):
+        def path():
+            return home_pending.result() if home_pending is not None else observation.home_path
+
+        def snapshot():
+            scene = copy.copy(scene_pending.result() if scene_pending is not None else node.route_scene())
+            state = copy_robot_state(scene.robot_state)
+            if physical:
+                state = node.pick_live_start(state)
+            # Use the actual trajectory endpoint, including the solver's joint tolerances.
+            scene.robot_state = PickMixin.pick_end_state(state, path())
+            return scene
+
+        def depart():
+            frozen.result()
+            if not physical:
+                return
+            refresh = getattr(node, 'refresh_view_lease', None)
+            if refresh is not None:
+                refresh()
+            view.require_current_surface()
+            node.assert_scan_empty()
+            node.pick_check()
+            node.log('MTC_PICK_HOME_START', side=node.side)
+            self.sent = True
+            move_with_lease(node, path())
+            self.reached = True
+            node.log('MTC_PICK_HOME_REACHED', side=node.side)
+
+        frozen = pool.submit(snapshot)
+        return frozen, pool.submit(depart)
+
+
+def specimen_route(node, observation, view, measurement, scaling, *, during=None, **options):
+    with ExitStack() as work:
+        overlap = during or options.get('departure')
+        pool = work.enter_context(ThreadPoolExecutor(max_workers=2, thread_name_prefix='pick-overlap')) if overlap else None
+        def solve(*, check_edge=False):
+            return _solve_specimen_route(node, observation, view, measurement, scaling,
+                                         during=during, pool=pool, check_edge=check_edge, **options)
+
+        try:
+            return solve(check_edge=not overlap)
+        except (PlatenOverlap, PlatenEdgeUncertain, PlatenContactUncertain) as error:
+            from platen_rgbd import uncertain_edge
+            # Only a stationary, empty UTM reset can re-observe. Keep all
+            # collision checks. The new snapshot must solve from scratch.
+            next_task = options.get('continuation') or {}
+            if (overlap or not options.get('physical') or view is not node
+                    or view.region.surface != 'utm_platen'
+                    or options.get('vision_backend', 'graspnet') != 'graspnet'
+                    or next_task.get('mtc', {}).get('grasp_profile') != 'held_place'
+                    or (isinstance(error, PlatenOverlap)
+                        and not uncertain_edge(getattr(node, 'platen_obstacles', ()), view.region.z))):
+                raise
+            folder, original = options['capture']
+            view.require_current_surface()
+            node.assert_scan_empty()
+            node.pick_check()
+            node.log('PLATEN_REOBSERVE', side=node.side,
+                     reason='ambiguous_contact' if isinstance(error, PlatenContactUncertain) else 'ambiguous_depth_edge')
+            set_phase(node, 'CAPTURE', f'{node.side} D405: recheck platen at the same pose')
+            retry = folder.with_name(folder.name + '-recheck')
+            meta = capture_frame(node, node.side, retry)
+            confirm_start(node, meta, original['joints'], physical=True)
+            options['capture'] = (retry, meta)
+            # Do not reuse the first scene or an already running route.
+            options.pop('scene_pending', None)
+            return solve()
+
+
+def _solve_specimen_route(node, observation, view, measurement, scaling, *, capture, physical, during, pool,
+                          vision_backend='graspnet', mtc=None, continuation=None, home_pending=None,
+                          held_goal=None, scene_pending=None, departure=None, check_edge=False):
     platen = view is node and view.region.surface == 'utm_platen'
     printer = view.region.surface if platen else observation.printer
     if not platen:
         layout = _checked_layout(ROOT, printer, view.revision, view.bed_revision)
     folder, meta = capture
     reference = meta['joints']
-    confirm_start(node, meta, reference, physical=physical)
+    capture_checked = time.time()
+    captured_start = confirm_start(node, meta, reference, physical=physical)
     if vision_backend == 'yolo_foundationpose':
         infer = foundation_observation
     elif vision_backend == 'graspnet':
@@ -427,17 +607,37 @@ def specimen_route(node, observation, view, measurement, scaling, *, capture, ph
     else:
         raise ValueError(f'Unsupported printer vision backend: {vision_backend}')
     node.candidates, node.specimen_model, node.candidate_backend = [], None, None
+    parallel_move = None
+    if during:
+        from mtc_contact import parallel_contact
+        scene_pending, parallel_move = parallel_contact(pool, node, during, physical, layout, scene_pending,
+                                                       home_pending, capture=meta.get('printer_frame'))
+    elif departure:
+        scene_pending, parallel_move = departure.start(pool, node, view, observation, physical,
+                                                      scene_pending, home_pending)
     # Overlap perception with the scene fetch for every pickup surface.
     # Live start and the pre-execution world comparison remain authoritative.
-    with ThreadPoolExecutor(max_workers=1, thread_name_prefix='pickup-scene') as pool:
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix='pickup-scene') as scene_pool:
         snapshot = scene_pending
         if snapshot is None and getattr(node, 'pick_planner', None) is not None:
-            snapshot = pool.submit(node.route_scene)
+            snapshot = scene_pool.submit(node.route_scene)
         if platen:
-            specimen, choices, targets, depth_points = platen_observation(node, folder, view.region, reference)
+            reset = (physical and vision_backend == 'graspnet' and continuation is not None
+                     and continuation.get('mtc', {}).get('grasp_profile') == 'held_place')
+            observe = reset_platen_observation if reset else platen_observation
+            specimen, choices, targets, depth_points = observe(node, folder, view.region, reference)
+            if reset and check_edge:
+                # The pickup can clear an edge that will obstruct opening
+                # the other hand on the next cycle. Recheck while stationary,
+                # before committing the observation to the shared scene.
+                from platen_rgbd import uncertain_edge
+                if uncertain_edge(getattr(node, 'platen_obstacles', ()), view.region.z):
+                    raise PlatenEdgeUncertain('Ambiguous return near the platen release')
         else:
             specimen, choices, targets, depth_points = infer(node, folder, view.region, layout, measurement, printer, reference)
         scene = snapshot.result() if snapshot is not None else None
+    if parallel_move is not None and parallel_move.done():
+        parallel_move.result()
     # Use the registered printer collision model; depth selects the specimen only.
     node.candidate_backend = vision_backend
     dimensions = np.asarray(node.pick_object.primitives[0].dimensions)
@@ -455,8 +655,22 @@ def specimen_route(node, observation, view, measurement, scaling, *, capture, ph
             candidates.append(dict(choice, closed_finger=finger))
     if not candidates:
         raise RuntimeError('No measured specimen grasp fits the gripper opening')
+    if not platen and any(e.get('id') == printer and e.get('asset') == 'printer'
+                          for e in layout.get('entities', ())):
+        from printer_clearance import guide_clearances
+        clearance = guide_clearances([targets[c['index']][1] for c in candidates], view.region)
+        candidates = [c for c, gap in zip(candidates, clearance) if gap >= 0.]
+        node.log('PRINTER_GUIDE_CLEARANCE', surface=printer, considered=len(clearance), kept=len(candidates),
+                 best_mm=float(clearance.max()*1000))
+        if not candidates:
+            raise RuntimeError('No grasp clears the printer guides during withdrawal')
     if continuation is not None and continuation.get('mtc', {}).get('grasp_profile') == 'weigh_transfer':
-        candidates = placement_candidates(node, candidates, targets)
+        if 'table_regrasp' in continuation['mtc']:
+            # The old screen assumes a single grasp and +Z at the platen.
+            # Bind the actual observed bed frame to the connected solve instead.
+            continuation = dict(continuation, printer_yaw_rad=float(view.region.yaw))
+        else:
+            candidates = placement_candidates(node, candidates, targets)
     needs_observation = mtc is not None and any(stage.get('target') == 'observation'
         for branch in mtc['branches'] for stage in branch['stages'])
     observation_joints = ({f'{node.side}_joint{i}': float(reference[f'{node.side}_joint{i}']) for i in range(1,7)}
@@ -474,13 +688,14 @@ def specimen_route(node, observation, view, measurement, scaling, *, capture, ph
         outward = -body[:3, 1].copy()
         outward[2] = 0.
         outward /= np.linalg.norm(outward)
-        outside = (body @ [0., FRONT_Y - .100, 0., 1.])[:3]
-    planning_started_at = time.time()
-    start = confirm_start(node, meta, reference, physical=physical)
+        from printer_clearance import OUTSIDE_Y
+        outside = (body @ [0., OUTSIDE_Y, 0., 1.])[:3]
+    planning_started_at = capture_checked if parallel_move is not None else time.time()
+    start = captured_start if parallel_move is not None else confirm_start(node, meta, reference, physical=physical)
     if scene is None:
         scene = node.route_scene()
     environment = environment_snapshot(scene)
-    if physical:
+    if physical and parallel_move is None:
         scene.robot_state = node.pick_live_start(scene.robot_state)
     velocity, acceleration = scaling
     detail = 'plan platen pickup and held return' if platen else 'solve the saved pickup route and connected placement'
@@ -502,18 +717,39 @@ def specimen_route(node, observation, view, measurement, scaling, *, capture, ph
         elif (continuation is not None and continuation.get('mtc', {}).get('grasp_profile') == 'weigh_transfer'
               and getattr(planner, 'connected_route', False) is True):
             on_pick = _connected_solver(node, continuation, specimen, scene, candidates, allowed, physical, results)
+    # A sorted mixed queue still lets a faster deep grasp cancel every shallow
+    # route. Keep the same D405 frame, scene and connected solver for both waves.
+    fallback = []
+    if platen and reset:
+        # In automatic collection this sample was just placed, not crushed.
+        # Try the release height on the recognized part before the low TR
+        # contacts. Preserve all the original contacts as a second wave.
+        reverse = [c for c in candidates if targets[c['index']][0] == -1]
+        if reverse:
+            fallback = [c for c in candidates if targets[c['index']][0] != -1]
+            candidates = reverse
+    if not platen and vision_backend == 'graspnet' and (mtc or {}).get('strategy', 'fallbacks') == 'fallbacks':
+        candidates, fallback = _printer_bite_groups(
+            candidates, targets, node.specimen_world,
+            reorient='table_regrasp' in (continuation or {}).get('mtc', {}))
     while candidates:
         if node.stop_event.is_set():
             raise InterruptedError('MTC planning canceled')
-        winner, paths, report = plan_segments(
-            view, 'printer_pick_home', preview_object=specimen, candidates=candidates, scene_override=scene,
-            on_pick=on_pick, publish_path=not physical and continuation is None,
-            measured_start=None if physical else start, source_support=native_support(view.region),
-            printer_exit_direction=outward.tolist(), printer_exit_plane_m=float(outside @ outward),
-            observation_joints=observation_joints, **lift_options,
-            joint_velocity_scale=velocity, joint_acceleration_scale=acceleration,
-            cartesian_velocity_scale=velocity, cartesian_acceleration_scale=acceleration,
-            **({'mtc': mtc} if mtc is not None else {}))
+        try:
+            winner, paths, report = _pickup_segments(
+                view, node.stop_event, parallel_move, preview_object=specimen, candidates=candidates, scene_override=scene,
+                on_pick=on_pick, publish_path=not physical and continuation is None,
+                measured_start=None if physical or departure else start, source_support=native_support(view.region),
+                printer_exit_direction=outward.tolist(), printer_exit_plane_m=float(outside @ outward),
+                observation_joints=observation_joints, **lift_options,
+                joint_velocity_scale=velocity, joint_acceleration_scale=acceleration,
+                cartesian_velocity_scale=velocity, cartesian_acceleration_scale=acceleration,
+                **({'mtc': mtc} if mtc is not None else {}))
+        except RuntimeError as error:
+            if not fallback or not str(error).startswith('MTC planning failed:'):
+                raise
+            candidates, fallback = fallback, []
+            continue
         if ((physical or held_goal is not None) and tuple(report.get('arm_stages', ())) not in allowed) or not isinstance(report.get('mtc_graph'), dict):
             raise RuntimeError(f'MTC returned an incomplete pickup from {printer}')
         route = dict(zip(report['arm_stages'], paths, strict=True))
@@ -527,7 +763,7 @@ def specimen_route(node, observation, view, measurement, scaling, *, capture, ph
             break
         except RuntimeError as error:
             prefix = 'MTC planning failed:'
-            if platen:
+            if platen and continuation is None:
                 prefix += ' Collision on final '
             # This is still the planning loop, before any approach command.
             # A missed contact invalidates one pose, not the entire capture.
@@ -539,11 +775,22 @@ def specimen_route(node, observation, view, measurement, scaling, *, capture, ph
             rejected = targets[winner][1]
             candidates = [choice for choice in candidates
                           if not np.allclose(targets[choice['index']][1], rejected, atol=1e-6, rtol=0)]
+            if not candidates and fallback:
+                candidates, fallback = fallback, []
             if not candidates:
                 if platen:
                     raise
                 raise RuntimeError('MTC planning failed: no grasp completes the connected placement') from error
-    confirm_start(node, meta, reference, physical=physical, planning_started_at=planning_started_at)
+    if parallel_move is not None:
+        node.log('MTC_PICK_ROUTE_READY', side=node.side,
+                 **({'home_finished': parallel_move.done()} if departure else {'contact_finished': parallel_move.done()}))
+        parallel_move.result()
+    return_target = None
+    if parallel_move is not None and physical:
+        frozen = scene.robot_state.joint_state
+        return_target = dict(zip(frozen.name, frozen.position))
+    confirm_start(node, meta, reference, physical=physical, planning_started_at=planning_started_at,
+                  contact_return=return_target, **({'home_return': True} if departure else {}))
     if environment_snapshot(node.route_scene()) != environment:
         raise RuntimeError(f'Workcell collision geometry changed while solving pickup from {printer}')
     candidate, target, _, _ = targets[winner]
@@ -582,10 +829,18 @@ def prepare_continuation(node, job, specimen, scene, paths, report, closed):
     route = dict(zip(report['arm_stages'], paths, strict=True))
     grasp_state = node.pick_end_state(scene.robot_state, route['grasp'])
     q = dict(zip(grasp_state.joint_state.name, grasp_state.joint_state.position))
-    attachment = node.place_attachment(fk(node.model, q)[node.side + '_tcp'])
+    attachment = report.get('_platen_attachment')
+    if attachment is None:
+        attachment = node.place_attachment(fk(node.model, q)[node.side + '_tcp'])
     future = copy.copy(scene)
     future.world = copy.copy(scene.world)
-    future.world.collision_objects = [o for o in scene.world.collision_objects if o.id != attachment.object.id]
+    # The observed platen diff may also add or remove stationary D405
+    # returns. Carry those through the held HOME boundary, just as in the
+    # checked lift. Only the specimen moves with the gripper.
+    if specimen.world.collision_objects:
+        from graspnet_mtc_pick import apply_pick_preview
+        apply_pick_preview(future, specimen)
+    future.world.collision_objects = [o for o in future.world.collision_objects if o.id != attachment.object.id]
     endpoint = report['arm_stages'][-1]
     future.robot_state = node.pick_end_state(scene.robot_state, route[endpoint])
     for i in (1, 2):
@@ -643,8 +898,11 @@ def prepare_platen_return(node, specimen, closed, paths, report, home, *, scene=
     for first, second in zip(retreat, retreat[1:]):
         a, b = first.joint_trajectory, second.joint_trajectory
         validate_start(b.joint_names, b.points[0].positions, dict(zip(a.joint_names, a.points[-1].positions)))
+    # Only a connected candidate owns a pair of shared scene snapshots.
+    # The resident planner advertises the protocol but has no candidate world.
+    from connected_pick import ContinuationLane
     lane = getattr(node, 'pick_planner', None)
-    paired = (getattr(lane, 'paired_return', False) is True
+    paired = (isinstance(lane, ContinuationLane) and getattr(lane, 'paired_return', False) is True
               and getattr(lane, 'platen_sweeps', False) is True
               and lane.same_world(future, retreat=True))
     opened_scene = copy.copy(future)
@@ -758,10 +1016,18 @@ def execute_route(node, job, view, specimen, target, closed, paths, report=None)
     node.pick_cad_object = copy.deepcopy(node.pick_object) if job.get('vision_backend') == 'yolo_foundationpose' else None
     if platen:
         environment = environment_snapshot(node.route_scene())
+    if job.get('start_from_home'):
+        # Both the connected route and the empty HOME move have completed.
+        # Timestamp the boundary without waiting for any recording client.
+        from skill_markers import mark
+        mark(node, 'pick_ready')
     move('pregrasp')
     move('grasp', settle=True)
     set_phase(node, 'CLOSE', 'Confirm contact with the specimen')
     close_at = time.monotonic()
+    if platen:
+        from utm_setdown import remember
+        remember(node, None)
     try:
         contact = node.pick_gripper(False)
     except VerificationStopped as miss:
@@ -803,6 +1069,8 @@ def execute_route(node, job, view, specimen, target, closed, paths, report=None)
                  apply_attachment_s=attached_at-geometry_at, loaded_check_s=time.monotonic()-attached_at)
     if continuous:
         set_phase(node, 'LIFT', f'{node.side}: {" → ".join(continuous["targets"])} on MTC {route_label} route')
+        from skill_markers import mark
+        mark(node, 'lift', continuous, paths)
         move_with_lease(node, continuous['trajectory'], check=check, settle=held_stages[-1] in ('home','held_pose'))
     else:
         for stage in held_stages:
@@ -838,6 +1106,7 @@ def run_printer_pick(node, job):
     for side in sides:
         job.pop('empty_home', None)
         observing = at_view = entering = False
+        departure = HomeDeparture() if job.get('start_from_home') else None
         observation = None
         home_pending = scene_pending = None
         try:
@@ -957,8 +1226,11 @@ def run_printer_pick(node, job):
                     node, observation, view, measurement, scaling, capture=(folder, meta), physical=physical,
                     vision_backend=job.get('vision_backend', 'graspnet'), mtc=job.get('mtc'),
                     scene_pending=scene_pending,
+                    **({'during': job['during_grasp']} if 'during_grasp' in job else {}),
                     continuation=continuation if continuation is None or continuation['side'] == side else None,
-                    **({'home_pending': home_pending, 'held_goal': job.get('held_goal')} if platen else {}))
+                    **({'home_pending': home_pending} if platen or job.get('during_grasp') or departure else {}),
+                    **({'departure': departure} if departure else {}),
+                    **({'held_goal': job.get('held_goal')} if platen else {}))
                 if home_pending is not None:
                     observation = replace(observation, home_path=home_pending.result())
                 job.update(plan_complete=True, mtc_graph=report['mtc_graph'])
@@ -978,6 +1250,15 @@ def run_printer_pick(node, job):
             # ExitStack has joined the planning queue. A failed HOME future is
             # not a second failed movement. Do not await or execute it again.
             home_error = home_pending.exception() if home_pending is not None else None
+            if departure and departure.sent:
+                # The arm left the observation pose. Never send that trajectory twice
+                # if inference or the connected transfer failed while it was moving.
+                at_view = False
+                if not departure.reached:
+                    node.recovery_required = True
+                    raise
+                if not entering:
+                    record_empty_home(node, job, side, open_position(side))
             if at_view and physical and not entering and home_error is not None:
                 node.recovery_required = True
                 prefix = '' if exc is home_error else f'{exc}; '
@@ -988,7 +1269,8 @@ def run_printer_pick(node, job):
             node.log('MTC_PRINTER_ARM_REJECTED', printer=printer, side=side, reason=str(exc))
             if isinstance(exc, EmptyPickReturned) and not (node.moving or node.route_cleanup_token):
                 raise  # Never replay the view-to-HOME path or try the other arm.
-            if observing or entering or node.moving or node.route_cleanup_token or (at_view and node.stop_event.is_set()):
+            if (observing or entering or node.moving or node.route_cleanup_token
+                    or getattr(node,'recovery_required',False) or (at_view and node.stop_event.is_set())):
                 node.recovery_required = True
                 raise
             if node.stop_event.is_set():

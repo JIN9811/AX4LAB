@@ -211,3 +211,18 @@ def test_feedback_diagnostics_require_same_fresh_timestamp(monkeypatch):
     assert status.feedback_diagnostics(2, 10.02)["torque_nm"] == -36.
     monkeypatch.setattr(module.time, 'time', lambda: 10.2)
     assert not status.feedback_diagnostics(2, 10.02)
+
+
+def test_contact_feedback_requires_all_current_type2_acks(monkeypatch):
+    status=fake_receiver(None)
+    monkeypatch.setattr('time.time',lambda:100.05)
+    for i in range(1,7):
+        frame,anc,*_=packet(100.+.001*i,mode=2,fault=0,motor=i)
+        status._decode(frame,anc)
+    sample=status.arm_feedback([.2]*6)
+    assert sample['stamp']==pytest.approx(100.001)
+    assert sample['torque_nm']==[-36.]*3+[-14.]*3
+    assert sample['gravity_nm']==[.2]*6
+    assert status.arm_feedback([0]*6,now=101.) is None
+    status.reports[3]['flags']=2
+    assert status.arm_feedback([0]*6) is None

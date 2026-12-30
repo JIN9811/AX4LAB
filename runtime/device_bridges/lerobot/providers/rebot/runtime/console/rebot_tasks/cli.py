@@ -135,6 +135,13 @@ def lifecycle(args):
         for name in ('workflow-demo.json', 'held-specimen-return.json', 'grasp-candidate.json', 'printer-pick.json'):
             sample = json.loads((ROOT/'console/examples'/name).read_text())
             store.save(sample['id'], sample, None)
+        from .contact_examples import bed_clear, parallel_pick
+        from .table_regrasp_examples import table_regrasp_task
+        for side in ('left','right'):
+            source = json.loads((ROOT/'console/examples'/f'printer-scale-utm-{side}.json').read_text())
+            for sample in (bed_clear(side), parallel_pick(source,side), source,
+                           table_regrasp_task(source, 'x'), table_regrasp_task(source, 'y')):
+                store.save(sample['id'],sample,None)
     command = ['run', '-d', '--name', CONTAINER, '--label', 'rebot.tasks=1', '--label', f'rebot.tasks.workspace={ROOT.resolve()}', '--user', f'{os.getuid()}:{os.getgid()}', '--init', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '-e', 'HOME=/tmp/rebot-task-home', '-e', f'ROS_DOMAIN_ID={domain}', '-e', f'REBOT_TASKS_MODE={mode}', '-e', 'PYTHONUNBUFFERED=1', '-e', 'ROS_LOCALHOST_ONLY=1', '-v', f'{DATA}:/data']
     command += ['-v', f'{ROOT}/console:/opt/rebot-tasks/console:ro']
     if mode == 'planning': command += ['--network', 'host', '--ipc', 'host', '-v', f'{ROOT}:/workspace:ro']

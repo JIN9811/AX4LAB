@@ -13,12 +13,13 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src/rebot_vr_mock"))
 from rebot_vr_mock.ax4lab_layout import scene_revisions, synchronization_state
 from rebot_vr_mock.bed_visual import BedVisualMotion
+from rebot_vr_mock.desk_clearance import desk_front_vertices,desk_front_box
 from rclpy.qos import QoSProfile,DurabilityPolicy
 from geometry_msgs.msg import Pose,Point,TransformStamped
 from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 from visualization_msgs.msg import Marker,MarkerArray
-from shape_msgs.msg import Mesh,MeshTriangle
+from shape_msgs.msg import Mesh,MeshTriangle,SolidPrimitive
 from moveit_msgs.msg import PlanningScene,CollisionObject,ObjectColor,PlanningSceneComponents
 from moveit_msgs.srv import ApplyPlanningScene,GetPlanningScene
 from tf2_ros import TransformBroadcaster
@@ -27,6 +28,23 @@ ROOT=Path(__file__).resolve().parents[1];STATE=ROOT/'.runtime/workcell-scene';AS
 BED_PREVIEW=ROOT/'.runtime/grasp-search/bed-preview.json'
 def bed_frame(name):
  return f'ax4lab_{name}_bed_preview'
+
+
+def add_collision_geometry(obj,asset,mesh):
+ # cuRobo reads box primitives from the same MoveIt scene. Keep the original
+ # object IDs, local origins and support contacts when exposing the front edge.
+ solid=None
+ if asset in ('desk','foamboard') and mesh.vertices:
+  vertices=np.array([(p.x,p.y,p.z) for p in mesh.vertices])
+  solid=desk_front_box(asset,vertices)
+ if asset!='foamboard' or solid is None:
+  obj.meshes=[mesh];origin=Pose();origin.orientation.w=1.;obj.mesh_poses=[origin]
+ if solid is not None:
+  center,size=solid
+  offset=Pose();offset.orientation.w=1.
+  offset.position.x,offset.position.y,offset.position.z=map(float,center)
+  obj.primitives=[SolidPrimitive(type=SolidPrimitive.BOX,dimensions=size.tolist())]
+  obj.primitive_poses=[offset]
 
 
 def atomic(path,d):
@@ -55,9 +73,26 @@ class Bridge(Node):
  def joint_state(self,m):self.joints={'timestamp':time.time(),'names':list(m.name),'positions':list(m.position)}
  def read(self):
   with urllib.request.urlopen('http://127.0.0.1:8795/api/scene',timeout=3) as r:return json.load(r)
+ def refresh_assets(self,layout):
+  # A pose-only MOVE keeps the previous mesh in MoveIt even if RViz has
+  # switched to the new URI. Re-add just the changed asset groups.
+  index=json.loads((ASSETS/'index.json').read_text())
+  if index==self.index:return
+  for e in layout['entities']:
+   asset=e['asset']
+   old={part['group']:part['key'] for part in self.index.get(asset,())}
+   for part in index.get(asset,()):
+    if old.get(part['group'])!=part['key']:
+     self.current_ids.discard('ax4lab_'+e['id']+'_'+part['group'])
+  keys={part['key'] for parts in index.values() for part in parts}
+  self.meshes={key:mesh for key,mesh in self.meshes.items() if key in keys}
+  self.index=index
  def geometry(self,key):
   if key not in self.meshes:
-   a=np.load(ASSETS/(key+'.npz'));self.meshes[key]=Mesh(vertices=[Point(x=float(v[0]),y=float(v[1]),z=float(v[2])) for v in a['vertices']],triangles=[MeshTriangle(vertex_indices=list(map(int,f))) for f in a['faces']])
+   with np.load(ASSETS/(key+'.npz')) as a:
+    faces=a['faces']
+    vertices=desk_front_vertices(key.split('_',1)[0],a['vertices'],faces)
+   self.meshes[key]=Mesh(vertices=[Point(x=float(v[0]),y=float(v[1]),z=float(v[2])) for v in vertices],triangles=[MeshTriangle(vertex_indices=list(map(int,f))) for f in faces])
   return self.meshes[key]
  def build(self,d,bed_only=False):
   scene=PlanningScene(is_diff=True);scene.robot_state.is_diff=True;markers=MarkerArray();ids=set()
@@ -73,7 +108,8 @@ class Bridge(Node):
      if bed_only and self.applied_poses.get(name)==obj.pose:continue
      obj.operation=CollisionObject.MOVE
     else:
-     obj.operation=CollisionObject.ADD;obj.meshes=[self.geometry(part['key'])];origin=Pose();origin.orientation.w=1.;obj.mesh_poses=[origin]
+     obj.operation=CollisionObject.ADD
+     add_collision_geometry(obj,e['asset'],self.geometry(part['key']))
     scene.world.collision_objects.append(obj)
     if bed_only:continue
     c=ObjectColor(id=name);c.color.r=.5;c.color.g=.7;c.color.b=.6;c.color.a=.06;scene.object_colors.append(c)
@@ -147,6 +183,7 @@ class Bridge(Node):
    try:
     d=self.fetch.result();self.source_error=None
     if self.wanted is None or scene_revisions(d)!=scene_revisions(self.wanted):
+     if self.wanted is None or d['revision']!=self.wanted['revision']:self.refresh_assets(d)
      self.wanted=d;self.verified=False
    except Exception as e:self.source_error='Scene source: '+str(e)
    self.fetch=None

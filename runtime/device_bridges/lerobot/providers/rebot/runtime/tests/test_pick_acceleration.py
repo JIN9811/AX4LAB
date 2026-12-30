@@ -11,6 +11,34 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 
 
+def test_solver_leaves_fast_cores_free_without_expanding_inherited_mask(tmp_path, monkeypatch):
+    import pick_planner_worker as worker
+    allowed = set(range(20))
+    monkeypatch.setattr(worker.os, 'sched_getaffinity', lambda _: allowed, raising=False)
+    assert not worker.planner_cpu_list(tmp_path)
+    for cpu in allowed:
+        folder = tmp_path / f'cpu{cpu}'
+        (folder / 'topology').mkdir(parents=True)
+        (folder / 'cpufreq').mkdir()
+        (folder / 'topology/cluster_id').write_text(str(cpu//10))
+        (folder / 'cpufreq/cpuinfo_max_freq').write_text('3900000' if cpu%10 >= 5 else '2808000')
+    assert set(map(int, worker.planner_cpu_list(tmp_path).split(','))) == allowed - {9,19}
+    from feedback_cpus import bind_feedback_publisher
+    apply = Mock()
+    monkeypatch.setattr(worker.os, 'sched_setaffinity', apply, raising=False)
+    bind_feedback_publisher(tmp_path)
+    apply.assert_called_once_with(0, {9, 19})
+    apply.side_effect = OSError('cpuset changed')
+    bind_feedback_publisher(tmp_path)
+    apply.reset_mock()
+    allowed.remove(5)
+    bind_feedback_publisher(tmp_path)
+    apply.assert_not_called()
+    assert set(map(int, worker.planner_cpu_list(tmp_path).split(','))) == allowed - {19}
+    allowed.remove(15)
+    assert not worker.planner_cpu_list(tmp_path)
+
+
 def test_missing_gpu_does_not_launch_any_process(tmp_path, monkeypatch):
     from curobo_resident import ResidentCuRobo
     monkeypatch.delenv('REBOT_CUROBO_PYTHON', raising=False)

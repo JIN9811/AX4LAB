@@ -1,6 +1,9 @@
 """Bounded gravity feedforward blending; no torque lifecycle or motor writes."""
 import math
 
+# Both solvers operate in the RS motor frame (positive raw motor radians).
+RS_GRAVITY_SCALE = (1., .98, .98, 1., 1., 1.)
+
 class GravityBlend:
     def __init__(self,duration=.5):
         if not math.isfinite(duration) or duration<=0:raise ValueError('Invalid gravity transition duration')

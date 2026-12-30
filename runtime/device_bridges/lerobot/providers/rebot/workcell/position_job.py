@@ -42,14 +42,19 @@ def apply_measurement(layout,report,etag):
  if not applied:return None,[]
  return storage.save(result,etag),applied
 
-def start(targets,etag):
+def start(targets,etag,*,wrist_run=None):
  global active
  with job_lock:
   if active and states[active]['status'] not in TERMINAL:raise storage.Conflict('D555 측정이 이미 진행 중입니다.')
   if not isinstance(targets,list) or not targets or len(set(targets))!=len(targets) or any(t not in ('scale','printer_left','printer_right') for t in targets):raise ValueError('Invalid measurement targets')
   with storage.lock:layout,h=storage.read()
   if h!=etag:raise storage.Conflict('먼저 최신 저장값을 불러오세요.')
-  id=uuid.uuid4().hex;folder=JOBS/id;folder.mkdir(parents=True);active=id;states[id]={'id':id,'targets':targets,'status':'queued','message':'D555 측정 준비 중','base_revision':layout['revision'],'base_bed_revision':layout.get('bed_revision',0)};update(id)
+  if wrist_run is not None:
+   from paired_registration import read_views
+   printers=[t for t in targets if t.startswith('printer_')]
+   if not printers:raise ValueError('Wrist registration requires a printer')
+   for printer in printers:read_views(RUNTIME_ROOT,wrist_run,layout,printer)
+  id=uuid.uuid4().hex;folder=JOBS/id;folder.mkdir(parents=True);active=id;states[id]={'id':id,'wrist_run':wrist_run,'targets':targets,'status':'queued','message':'D555 측정 준비 중','base_revision':layout['revision'],'base_bed_revision':layout.get('bed_revision',0)};update(id)
   (folder/'layout-before.json').write_text(json.dumps(layout,ensure_ascii=False,indent=2));(JOBS/'latest.json').write_text(json.dumps({'id':id}))
   threading.Thread(target=run,args=(id,layout,etag),daemon=True).start();return get(id)
 
@@ -67,6 +72,10 @@ def run(id,layout,etag):
   with (folder/'measurement.log').open('w') as log:completed=subprocess.run(cmd,stdout=log,stderr=subprocess.STDOUT,env=env,timeout=120)
   if completed.returncode:raise RuntimeError((folder/'measurement.log').read_text()[-1600:])
   report=json.loads((folder/'capture/measurement.json').read_text());update(id,status='saving',message='정합 결과를 확인하고 배치 저장 중')
+  if states[id].get('wrist_run'):
+   for name,entry in report['results'].items():
+    if name.startswith('printer_') and not entry.get('pose_accepted'):
+     raise ValueError(name + ': ' + (entry.get('reason') or 'D555 and wrist registration did not converge'))
   saved,applied=apply_measurement(layout,report,etag)
   complete=sum(r.get('complete',r['accepted']) for r in report['results'].values());total=len(states[id]['targets'])
   status='succeeded' if complete==total else 'partial' if applied else 'rejected';reasons=[]

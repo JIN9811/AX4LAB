@@ -10,8 +10,19 @@ const concepts={
  merge:{label:'Merger',icon:'Merger',formats:{'task:MtcMerge':'저장 자세 양팔 병합 · MtcMerge','stage:Merger':'경로 컨테이너 병합 · Merger'}},
 };
 
+// Legacy printer compounds are readable by the old adapter only. Repeated
+// providers may advertise the same format; keep the first configured entry.
+export function taskFormats(catalog) {
+ const seen=new Set();
+ return catalog.filter(({type})=>{
+  if(!Object.hasOwn(LABELS,type)||type==='MtcPrinterPick'||seen.has(type))return false;
+  seen.add(type);
+  return true;
+ });
+}
+
 export function nodeLibrary(catalog=[]) {
- const formats=[...catalog.filter(item=>LABELS[item.type]).map(item=>({kind:'task',type:item.type,item,label:LABELS[item.type]})),
+ const formats=[...taskFormats(catalog).map(item=>({kind:'task',type:item.type,item,label:LABELS[item.type]})),
   ...Object.entries(MTC_TASK_STAGES).map(([type,{description}])=>({kind:'stage',type,label:type,description})),
   {kind:'stage',type:'ReadMeasurement',label:'ReadMeasurement',description:'센서 값을 읽는 외부 작업 · 계량 이송 어댑터'}];
  const entries=new Map();

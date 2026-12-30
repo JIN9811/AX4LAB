@@ -6,6 +6,7 @@
 #include "rebot_bt_console/gripper_planner.hpp"
 #include "rebot_bt_console/motion.hpp"
 #include "rebot_bt_console/preplan_scene.hpp"
+#include "rebot_bt_console/tray_release.hpp"
 #include "rebot_bt_console/validation.hpp"
 #include <geometric_shapes/shapes.h>
 #include <geometry_msgs/msg/vector3_stamped.hpp>
@@ -136,6 +137,7 @@ struct StageBuilder {
   const std::optional<GraspCandidate>& capture;
   const std::function<void(const planning_scene::PlanningScenePtr&)> synchronize_current;
   double velocity, acceleration;
+  bool tray_drop;
   std::map<std::string, mtc::Stage*> stages;
   std::map<const mtc::Stage*, const NativeStageSpec*> scene_stages;
 
@@ -288,7 +290,7 @@ struct StageBuilder {
         if (stage.operation == "attach" || stage.operation == "detach") {
           require(scene->getRobotModel()->hasLinkModel(stage.link), "Unknown attachment link: " + stage.link);
           if (stage.operation == "attach") modify->attachObject(stage.object, stage.link);
-          else modify->detachObject(stage.object, stage.link);
+          else detach_specimen(*modify, stage, tray_drop);
         } else {
           for (const auto& link : stage.links)
             require(scene->getRobotModel()->hasLinkModel(link), "Unknown collision link: " + link);
@@ -328,7 +330,7 @@ moveit_msgs::msg::PlanningScene empty_scene_diff() {
 // scene snapshots also contain joint positions, inherited geometry and private
 // keepouts, none of which may replace live state during execution.
 moveit_msgs::msg::PlanningScene apply_scene_edit(planning_scene::PlanningScenePtr& scene,
-                                               const NativeStageSpec& stage) {
+                                               const NativeStageSpec& stage, bool tray_drop) {
   auto changed = scene->diff();
   auto result = empty_scene_diff();
   if (stage.operation == "attach" || stage.operation == "detach") {
@@ -349,8 +351,12 @@ moveit_msgs::msg::PlanningScene apply_scene_edit(planning_scene::PlanningScenePt
         object.link_name = stage.link;
         result.robot_state.attached_collision_objects.push_back(std::move(object));
       }
-    for (const auto& object : native_diff.world.collision_objects)
-      if (object.id == stage.object) result.world.collision_objects.push_back(object);
+    if (tray_drop && !attach) {
+      remove_dropped_box(changed, result, stage.object);
+    } else {
+      for (const auto& object : native_diff.world.collision_objects)
+        if (object.id == stage.object) result.world.collision_objects.push_back(object);
+    }
   } else {
     auto& acm = changed->getAllowedCollisionMatrixNonConst();
     acm.setEntry(stage.object, stage.links, stage.operation == "allow_collision");
@@ -426,14 +432,31 @@ bool entry_graph(const NativeMtcSpec& spec) {
       s[2].children.size()==1 && s[2].children[0].kind==K::GeneratePose &&
       s[2].children[0].pose_frame=="world";
 }
-bool release_graph(const NativeMtcSpec& spec, const std::string& side) {
-  const auto& s = spec.stages;
-  return spec.group==side+"_arm" && spec.vision_backend.empty() && s.size()==4 &&
-      s[0].kind==K::FixedState && s[0].target=="current" &&
-      s[1].kind==K::MoveTo && s[1].group==side+"_gripper" && s[1].target=="open" &&
-      s[2].kind==K::ModifyPlanningScene && s[2].operation=="detach" && s[2].link==side+"_tcp" &&
-      s[3].kind==K::MoveTo && (s[3].group.empty() || s[3].group==spec.group) && s[3].target=="home";
+// A linked bed return can end at the next task's exact camera target.
+// Resolve that target again in the live printer frame. A different graph,
+// changed registration or a different goal takes the usual planning path.
+bool at_printer_view(const NativeMtcSpec& spec, planning_scene::PlanningScene& scene) {
+  const auto& stages = spec.stages;
+  if (!spec.vision_backend.empty() || stages.size() != 3 || stages[0].kind != K::CurrentState ||
+      stages[1].kind != K::Connect || stages[2].kind != K::ComputeIK || stages[2].group != spec.group ||
+      stages[2].children.size() != 1 || stages[2].children.front().kind != K::GeneratePose)
+    return false;
+  const auto& view = stages[2];
+  const auto& pose = view.children.front();
+  const auto side = spec.group.substr(0, spec.group.find('_'));
+  if (pose.monitor != stages[0].id || pose.pose_frame != "ax4lab_printer_" + side + "_fixed" ||
+      view.ik_frame != side + "_camera_color_optical_frame" ||
+      !scene.getRobotModel()->hasLinkModel(view.ik_frame) || !scene.knowsFrameTransform(pose.pose_frame))
+    return false;
+  auto& state = scene.getCurrentStateNonConst();
+  state.update();
+  const auto actual = scene.getFrameTransform(pose.pose_frame).inverse() * state.getGlobalLinkTransform(view.ik_frame);
+  const auto& q = pose.quaternion_xyzw;
+  const Eigen::Quaterniond goal(q[3], q[0], q[1], q[2]);
+  return (actual.translation() - Eigen::Map<const Eigen::Vector3d>(pose.xyz_m.data())).norm() <= .001 &&
+         goal.angularDistance(Eigen::Quaterniond(actual.linear())) <= .005;
 }
+
 MotionRequest hint_request(const Json& data) {
   MotionRequest request;
   request.kind=MotionKind::MtcTask;
@@ -528,6 +551,7 @@ void MotionContext::prime_successor(const MotionRequest& transfer,const JointVal
           data.at("revision")!=transfer.revision) continue;
       auto request=hint_request(data);
       if(!release_graph(parse_native_mtc_spec(request.mtc_task_spec),transfer.transfer_arm)) continue;
+      request.tray_arm=tray_destination(transfer);
       start_prime(request,endpoint);
       return;
     }
@@ -540,6 +564,7 @@ std::string MotionContext::plan_native_task(const MotionRequest& request, const 
                                             NativePlan* prepared, const JointValues& endpoint) {
   if (stop) return {};
   const auto spec = parse_native_mtc_spec(request.mtc_task_spec);
+  const bool tray_drop = tray_release(spec, request.tray_arm);
   require(request.operation == "plan" || request.operation == "run", "Invalid MTC task operation");
   const bool run = request.operation == "run";
   if (prepared) {
@@ -628,6 +653,10 @@ std::string MotionContext::plan_native_task(const MotionRequest& request, const 
   for (const auto& [name,value] : endpoint) start.second.at(name)=value;
   set_start(scene, start);
   const auto keepouts = add_task_keepouts(scene, spec);
+  if (run && !prepared && !keepouts && at_printer_view(spec, *scene)) {
+    check_view_support(request, stop);
+    return stop ? std::string{} : "MTC executed 4 stages for " + spec.group + " (already at printer view)";
+  }
 
   if (cached) {
     const auto began = std::chrono::steady_clock::now();
@@ -635,6 +664,7 @@ std::string MotionContext::plan_native_task(const MotionRequest& request, const 
     try {
       require(cached->context.lock()==planning && cached->request.velocity==request.velocity &&
               cached->request.acceleration==request.acceleration, "configuration or scaling changed");
+      require(cached->request.tray_arm==request.tray_arm, "release destination changed");
       require(environment && cached->environment, "missing planning scene");
       const auto change = preplan_scene_change(*cached->environment, *environment);
       require(change.empty(), change);
@@ -667,7 +697,7 @@ std::string MotionContext::plan_native_task(const MotionRequest& request, const 
         const auto edit=cached->edits.find(part.info.stage_id);
         if(edit!=cached->edits.end()) {
           require(release && motions==1 && edits==0,"unexpected scene edit");
-          part.scene_diff=apply_scene_edit(current,edit->second);
+          part.scene_diff=apply_scene_edit(current,edit->second,tray_drop);
           ++edits;
         }
       }
@@ -729,7 +759,7 @@ std::string MotionContext::plan_native_task(const MotionRequest& request, const 
     }
   };
   StageBuilder builder{spec, scene, joint, ompl, cartesian, fingers, capture, sync_current,
-                       request.velocity, request.acceleration, {}, {}};
+                       request.velocity, request.acceleration, tray_drop, {}, {}};
   for (const auto& stage : spec.stages) {
     // An idle observation uses the exact snapshot recorded with the plan.
     // Do not let CurrentState fetch a different world behind the cache key.
@@ -810,7 +840,7 @@ std::string MotionContext::plan_native_task(const MotionRequest& request, const 
       cursor.update();
     }
     const auto edit = scene_edits.find(part.info.stage_id);
-    part.scene_diff = edit == scene_edits.end() ? empty_scene_diff() : apply_scene_edit(current, *edit->second);
+    part.scene_diff = edit == scene_edits.end() ? empty_scene_diff() : apply_scene_edit(current, *edit->second, tray_drop);
   }
   // Preserve the live world when the standard MTC execution action starts.
   solution_message.start_scene = empty_scene_diff();

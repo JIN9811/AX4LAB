@@ -13,17 +13,46 @@ const schema = 'rebot.mtc.transfer-graph.v1';
 const parallel = new Set(['Fallbacks','Alternatives']);
 const phases = {
  pregrasp:'PREGRASP',grasp:'APPROACH',close:'CLOSE',lift:'LIFT',carry:'CARRY',
+ exit:'EXIT',observation:'OBSERVATION',held_pose:'CARRY',
  hover:'DESCEND',place:'DESCEND',open:'RELEASE',retreat:'RETREAT',home:'HOME',
  scale_front:'SCALE_FRONT',base_transit:'BASE_TRANSIT',home_transit:'HOME_TRANSIT',scale_carry:'SCALE_CARRY',scale_hover:'SCALE_HOVER',scale_place:'SCALE_PLACE',scale_open:'SCALE_RELEASE',
  scale_retreat:'SCALE_RETREAT',scale_regrasp:'SCALE_REGRASP',scale_close:'SCALE_CLOSE',scale_lift:'SCALE_LIFT',
+ table_carry:'TABLE_CARRY',table_place:'TABLE_PLACE',table_open:'TABLE_RELEASE',table_retreat:'TABLE_RETREAT',
+ table_pregrasp:'TABLE_PREGRASP',table_grasp:'TABLE_GRASP',table_close:'TABLE_CLOSE',table_lift:'TABLE_LIFT',
+ table_home_transit:'TABLE_HOME_TRANSIT',
 };
-const resultFields = ['solved','native_id','waypoints','duration_s','cost'];
+const resultFields = ['solved','native_id','waypoints','duration_s','cost','phase'];
 const fixedStages = [
  {id:'task',parent:null,type:'Task',name:'Specimen transfer'},
  {id:'scene',parent:'task',type:'FixedState',name:'Measured scene and retained arm targets'},
  {id:'fallbacks',parent:'task',type:'Fallbacks',name:'Ranked grasp candidates'},
 ];
 const indexStages = graph=>new Map(Array.isArray(graph?.stages)?graph.stages.map(stage=>[stage.id,stage]):[]);
+
+export const workerPhase=value=>value?.toUpperCase().replace(/^PRINTER_/,'');
+
+// The worker may execute several stages in one phase. Keep their real
+// branch addresses and order instead of guessing a stage from its name.
+export function transferProgress(owner,definition,status) {
+ const phase=workerPhase(status?.phase);
+ if(!owner||!phase)return null;
+ const spec=owner.params.mtc??definition;
+ const reported=indexStages(status.mtc_graph);
+ const authored=indexStages(authoredMtcGraph(spec,null,null));
+ const stages=[];
+ for(const branch of spec?.branches??[]){
+  branch.stages.forEach((stage,index)=>{
+   const result=reported.get(stage.id);
+   if(reported.size && (!result?.solved||result.parent!==branch.id))return;
+   if(!reported.size && spec.branches.length!==1)return;
+   // Some routes publish the saved target ("grasp"), others the
+   // planner phase ("APPROACH"). Both refer to the same saved node.
+   if(workerPhase(stage.target)!==phase&&workerPhase(result?.phase??authored.get(stage.id)?.phase)!==phase)return;
+   stages.push({id:stage.id,branch:branch.id,name:stage.name,position:index+1,total:branch.stages.length});
+  });
+ }
+ return {ownerId:owner.id,phase,stages};
+}
 
 export function authoredMtcGraph(spec, definition, solution) {
  if (!isMtcDraft(spec)) return null;
@@ -49,7 +78,7 @@ export function authoredMtcGraph(spec, definition, solution) {
    const parent=branch.id;
    stages.push(stage.operation?{...stage,parent,type:'ReadMeasurement',execution:'external',phase:'WEIGH'}:stage.action
     ?{...stage,parent,type:'ModifyPlanningScene'}
-    :{...stage,parent,type:'MoveTo',solver:MTC_SOLVERS[stage.solver],
+    :{...stage,parent,type:spec.grasp_profile==='held_home'&&['lift','exit'].includes(stage.target)?'MoveRelative':'MoveTo',solver:MTC_SOLVERS[stage.solver],
      phase:faceGrasp&&stage.target==='place'?'TOUCHDOWN':phases[stage.target]});
   }
  }

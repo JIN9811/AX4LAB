@@ -56,7 +56,7 @@ def refresh(store):
             result = []
             for item in sorted(store.list(), key=lambda x: x["updated_at"], reverse=True):
                 try:
-                    result.extend(list(hints(store.get(item["id"]))))
+                    result.extend(list(hints(store.execution_snapshot(item["id"])[0])))
                 except (KeyError, ValueError, IndexError, TypeError):
                     continue
             atomic_json(store.path / ".native-hints.json", result)

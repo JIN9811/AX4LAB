@@ -79,10 +79,24 @@ window reuses the existing cards instead of introducing another run-control page
   address, save its role assignments and explicitly register a key for the address
   shown in the dialog. A key belonging to another address is not sent to it.
   Per-endpoint tokens can instead be entered in Add/Edit Endpoint. Use API Key
-  Loading / Unloading to enable or disable API routing, including API endpoints
+  **Enable** / **Disable** to control API routing, including API endpoints
   with their own tokens.
 
 ![Current mode and connection settings for model endpoints](assets/screenshots/2026-12-22/llm-connections.png)
+
+For a standalone local vLLM server, set `AX4LAB_VLLM_DOCKER_CONTAINERS` in
+`.env` to the existing reusable container name (or comma-separated names).
+Restart AX4LAB, edit the local endpoint, and select **Docker · container name**
+under **Server management target**. Match the published loopback port and
+`--served-model-name`. **Unload** stops that container and **Load** starts
+it with its original settings and waits for the model in `/v1/models`.
+Status polling never starts a container. Remote services can stay **Registered**.
+
+When multiple endpoints serve the same model, choose the card with the
+**Orchestrator** or **Worker / vision** role. Loading an **Unassigned** server
+does not change role assignments. The cards show Docker or Kubernetes and
+report startup stages when available. If a load fails, the error appears on
+the affected card. Retry with **Load** after resolving the reported issue.
 
 The window is also available at `/llm-connections`. Connection settings stay in
 the local, Git-ignored `memory/llm_connections.json`; do not share this file if it

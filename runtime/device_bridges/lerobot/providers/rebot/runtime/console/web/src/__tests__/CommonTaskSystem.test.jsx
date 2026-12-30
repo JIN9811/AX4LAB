@@ -11,7 +11,7 @@ import {nodeLibrary} from '../nodeLibrary';
 import {MTC_TASK_STAGES} from '../mtcTask';
 const printer={...printerWorkflow,root:printerWorkflow.root.children[0],layout:{}};
 
-vi.mock('../api',async importOriginal=>({...await importOriginal(),api:Object.fromEntries(['status','catalog','states','trajectories','tasks','runs','task','save','start','transferGraph','transferStatus','reconnectMtc','recoverMtc'].map(k=>[k,vi.fn()]))}));
+vi.mock('../api',async importOriginal=>({...await importOriginal(),api:Object.fromEntries(['status','catalog','states','trajectories','tasks','runs','task','save','start','transferGraph','transferStatus','reconnectMtc','recoverMtc','resetSpecimen'].map(k=>[k,vi.fn()]))}));
 const types=['Sequence','Fallback','Repeat','Retry','MoveTo','GraspModel','GraspDetect','MtcMerge','MtcTransfer','MtcTask','GraspCandidate','ReplayTrajectory','Gripper','Wait'];
 const transfer={schema_version:1,id:'transfer-copy',name:'Existing transfer',description:'',layout:{},root:{id:'transfer',type:'MtcTransfer',label:'Existing transfer',params:{arm:'auto',source:'table',destination:'utm_platen',operation:'run',mtc:createFaceTransferSpec(x=>x)},children:[]}};
 const replay={...held,id:'replay-copy',root:{id:'repeat',type:'Repeat',label:'Repeat',params:{mode:'count',count:2,duration_s:60000},children:[{id:'replay',type:'ReplayTrajectory',label:'Recorded path',params:{trajectory:'recording-1',speed:1},children:[]}]}};
@@ -45,6 +45,25 @@ it.each([[false,false],[true,false],[true,true]])('keeps connection retry availa
  expect(api.save).not.toHaveBeenCalled();expect(api.start).not.toHaveBeenCalled();
 });
 
+it('resets a retrieved specimen on demand without executing or editing a task',async()=>{
+ let finish;api.resetSpecimen.mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
+ mount(held);
+ const reset=await screen.findByRole('button',{name:'Reset specimen'});
+ expect(screen.queryByText('Auto reset on pickup')).toBeNull();
+ expect(api.resetSpecimen).not.toHaveBeenCalled();
+ fireEvent.click(reset);expect(reset).toBeDisabled();
+ expect(api.resetSpecimen).toHaveBeenCalledExactlyOnceWith('physical');
+ finish({cleared:true,motion_executed:false});
+ expect(await screen.findByText('Task specimen cleared. No robot motion.',{selector:'[role="status"] span'})).toBeVisible();
+ expect(cached().task).toEqual(held);
+ expect(api.save).not.toHaveBeenCalled();expect(api.start).not.toHaveBeenCalled();
+});
+it('displays automatic pickup reset from saved task metadata without making a second request',async()=>{
+ api.tasks.mockResolvedValueOnce({tasks:[{id:transfer.id,name:transfer.name,revision:1,resets_specimen:true}]});
+ mount(transfer);
+ expect(await screen.findByText('Auto reset on pickup')).toBeVisible();
+ expect(api.resetSpecimen).not.toHaveBeenCalled();
+});
 it('recovers from the shared header without changing or executing the task',async()=>{
  const backend={connected:true,ready:false,recovery_required:true,recovery_supported:true,mode:'planning',message:'Other arm moved during pick'};
  api.status.mockResolvedValue({backend,active_run:null});
@@ -200,4 +219,34 @@ it('does not save the underlying task while the node format dialog is open',asyn
  fireEvent.keyDown(within(screen.getByRole('dialog')).getByRole('button',{name:'Close'}),{key:'s',ctrlKey:true});
  expect(api.save).not.toHaveBeenCalled();
  expect(cached().task).toEqual(held);
+});
+
+it('follows the running transfer without opening its inspector and retains progress in Simple mode',async()=>{
+ const task={...transfer,root:{id:'root',type:'Sequence',label:'Sequence',params:{},children:[transfer.root]}};
+ const active_run={id:'run-1',task_id:task.id,task_name:task.name,revision:1,status:'RUNNING',mode:'planning',
+  node_states:{root:'RUNNING',transfer:'RUNNING'},events:[]};
+ const branch=transfer.root.params.mtc.branches[0];
+ const stage=branch.stages[1];
+ api.status.mockResolvedValue({backend:{connected:true,ready:false,mode:'planning'},active_run});
+ const report={available:true,busy:true,job_id:'job',run_id:'run-1',project_id:task.id,revision:1,
+  source:'table',destination:'utm_platen',side:'auto',operation:'run',node_id:'transfer',phase:'PRINTER_APPROACH',
+  mtc_graph:{schema:'rebot.mtc.transfer-graph.v1',stages:[{id:stage.id,parent:branch.id,type:'MoveTo',solved:true,phase:'APPROACH'}]}};
+ api.transferStatus.mockResolvedValue(report);
+ const {container}=mount(task);
+ const jump=await screen.findByRole('button',{name:'Go to running stage'});
+ const label='2/'+branch.stages.length+' · Grasp pose';
+ expect(jump.title).toBe(label);
+ expect(container.querySelector('.execution-context .live-phase')).toHaveTextContent(label);
+ const path=['transfer',branch.id,stage.id].join('/');
+ expect(container.querySelector('[data-node-path="'+path+'"]')).toHaveClass('status-running');
+ expect(screen.getByRole('combobox',{name:'Go to node'})).toHaveValue('root');
+ fireEvent.click(jump);
+ expect(screen.getByRole('combobox',{name:'Go to node'})).toHaveValue(path);
+ fireEvent.click(screen.getByRole('button',{name:'Simple'}));
+ expect(container.querySelector('[data-node-path="transfer"] .node-detail')).toHaveTextContent(label);
+ expect(container.querySelector('.execution-context .live-phase')).toHaveTextContent(label);
+ api.transferStatus.mockResolvedValue({...report,run_id:'another-run'});
+ await waitFor(()=>expect(container.querySelector('.live-phase')).toBeNull());
+ expect(cached().task).toEqual(task);
+ expect(api.start).not.toHaveBeenCalled();expect(api.save).not.toHaveBeenCalled();
 });

@@ -11,7 +11,27 @@ PORT = re.compile(r'[A-Za-z0-9_-]+')
 ARM_TARGETS = ('pregrasp', 'grasp', 'lift', 'carry', 'place', 'retreat')
 HELD_HOME_PROFILE = 'held_home'
 WEIGH_TRANSFER_PROFILE = 'weigh_transfer'
+HELD_PLACE_PROFILE = 'held_place'
+HELD_PLACE_STEPS = (
+    ('carry', 'ompl'), ('hover', 'cartesian'), ('place', 'cartesian'),
+    ('open', 'joint'), ('detach',), ('retreat', 'cartesian'), ('exit', 'cartesian'), ('home', 'ompl'),
+)
 WEIGH_WAYPOINTS = {'scale_front': ('scale_carry',), 'base_transit': ('home_transit', 'carry'), 'home_transit': ('carry',)}
+TABLE_REGRASP_STEPS = (
+    ('table_carry', 'seeded_ompl'), ('table_place', 'cartesian'), ('table_open', 'joint'),
+    ('table_detach',), ('table_retreat', 'cartesian'), ('table_pregrasp', 'seeded_ompl'),
+    ('table_allow_contact',), ('table_grasp', 'cartesian'), ('table_close', 'joint'),
+    ('table_attach',), ('table_lift', 'cartesian'), ('restore_table_collision',),
+)
+TABLE_HOME_TRANSIT = ('table_home_transit', 'ompl')
+
+
+def with_table_regrasp(steps, *, via_home=False):
+    carry = steps.index(('carry', 'seeded_ompl'))
+    transit = (TABLE_HOME_TRANSIT,) if via_home else ()
+    return steps[:carry] + TABLE_REGRASP_STEPS + transit + steps[carry:]
+
+
 WEIGH_LEGACY_RUN_STEPS = (
     ('scale_carry', 'seeded_ompl'), ('scale_hover', 'cartesian'), ('scale_place', 'cartesian'),
     ('scale_open', 'joint'), ('scale_detach',), ('scale_retreat', 'cartesian'),
@@ -57,14 +77,45 @@ def _entry(entry, fields, ids):
     ids.add(ident)
 
 
+def _validate_regrasp(config):
+    if (not isinstance(config, dict) or set(config) != {'axis', 'point_xy_m', 'print_yaw_deg'}
+            or config['axis'] not in ('x', 'y') or not isinstance(config['point_xy_m'], list)
+            or len(config['point_xy_m']) != 2 or any(type(value) not in (int, float)
+                or not math.isfinite(value) for value in (*config['point_xy_m'], config['print_yaw_deg']))):
+        raise ValueError('Table regrasp requires a print axis (x/y), XY in metres and a print yaw in degrees.')
+
+
 def validate_spec(spec, *, physical=False):
     if (not isinstance(spec, dict)
-            or not {'strategy', 'branches'} <= spec.keys() <= {'strategy', 'branches', 'grasp_profile'}):
+            or not {'strategy', 'branches'} <= spec.keys() <= {
+                'strategy', 'branches', 'grasp_profile', 'during_grasp', 'start_from_home', 'table_regrasp', 'placement_radius_mm'}):
         raise ValueError('MTC planning requires a strategy and ordered branches.')
     face_grasp = spec.get('grasp_profile') == FACE_GRASP_PROFILE
     held_home = spec.get('grasp_profile') == HELD_HOME_PROFILE
+    if 'start_from_home' in spec:
+        if spec['start_from_home'] is not True or not held_home or 'during_grasp' in spec:
+            raise ValueError('Start from HOME requires a held pickup without a parallel contact task.')
+    if 'during_grasp' in spec:
+        from .contact import validate_overlap
+        if not held_home:
+            raise ValueError('Parallel contact requires a held pickup.')
+        validate_overlap(spec['during_grasp'])
     weigh_transfer = spec.get('grasp_profile') == WEIGH_TRANSFER_PROFILE
-    profile = face_grasp or held_home or weigh_transfer
+    table = 'table_regrasp' in spec
+    if table:
+        if not weigh_transfer:
+            raise ValueError('Table regrasp is a weigh-transfer option.')
+        _validate_regrasp(spec['table_regrasp'])
+    weigh_steps = with_table_regrasp(WEIGH_LEGACY_RUN_STEPS, via_home=True) if table else WEIGH_LEGACY_RUN_STEPS
+    scene_actions = tuple(step[0] for step in weigh_steps if len(step) == 1) if weigh_transfer else SCENE_ACTIONS
+    held_place = spec.get('grasp_profile') == HELD_PLACE_PROFILE
+    if 'placement_radius_mm' in spec:
+        radius = spec['placement_radius_mm']
+        if not held_place or type(radius) not in (int, float) or not math.isfinite(radius) or radius < 0:
+            raise ValueError('Bed placement radius must be a finite non-negative distance in mm.')
+    if held_place:
+        scene_actions = ('detach',)
+    profile = face_grasp or held_home or weigh_transfer or held_place
     if 'grasp_profile' in spec and not profile:
         raise ValueError('Unsupported MTC grasp profile.')
     if spec['strategy'] not in ('fallbacks', 'alternatives'):
@@ -76,7 +127,7 @@ def validate_spec(spec, *, physical=False):
     for branch in branches:
         _entry(branch, {'id', 'name', 'stages'}, ids)
         stages = branch['stages']
-        limit = 24 if weigh_transfer else 14
+        limit = 24 + len(TABLE_REGRASP_STEPS) if table else 24 if weigh_transfer else 14
         if not isinstance(stages, list) or not 1 <= len(stages) <= limit:
             raise ValueError(f'Each MTC candidate branch requires 1–{limit} stages.')
         sequence = []
@@ -92,7 +143,7 @@ def validate_spec(spec, *, physical=False):
                 continue
             if isinstance(stage, dict) and 'action' in stage:
                 _entry(stage, {'id', 'name', 'action'}, ids)
-                if (stage['action'] not in (WEIGH_SCENE_ACTIONS if weigh_transfer else SCENE_ACTIONS)
+                if (stage['action'] not in scene_actions
                         or held_home and stage['action'] == 'detach'):
                     raise ValueError('Unsupported MTC planning scene action.')
                 sequence.append((stage['action'],) if profile else ('action', stage['action']))
@@ -113,14 +164,20 @@ def validate_spec(spec, *, physical=False):
                 if (stage['solver'] not in solvers or not isinstance(offset, list) or len(offset) != 3
                         or any(type(x) not in (int,float) or not math.isfinite(x) or abs(x)>1 for x in offset)):
                     raise ValueError('Waypoint requires a finite world XYZ offset in metres.')
+                following = WEIGH_WAYPOINTS[stage['target']]
+                if table:
+                    following = tuple('table_carry' if target == 'carry' else target for target in following)
                 if physical and (stages.index(stage)+1 >= len(stages)
-                        or stages[stages.index(stage)+1].get('target') not in WEIGH_WAYPOINTS[stage['target']]):
+                        or stages[stages.index(stage)+1].get('target') not in following):
                     raise ValueError('A transit waypoint must continue through the authored HOME/carry route.')
                 continue
             target, solver = stage['target'], stage['solver']
             if weigh_transfer:
-                if (target, solver) not in tuple(s for s in WEIGH_LEGACY_RUN_STEPS if len(s) == 2 and s[1] != 'external'):
+                if (target, solver) not in tuple(s for s in weigh_steps if len(s) == 2 and s[1] != 'external'):
                     raise ValueError('Unsupported weigh-transfer target or solver.')
+            elif held_place:
+                if (target, solver) not in HELD_PLACE_STEPS:
+                    raise ValueError('Unsupported bed placement target or solver.')
             elif held_home:
                 if (target, solver) not in tuple(s for s in (*HELD_RUN_STEPS, ('observation','ompl')) if len(s) == 2):
                     raise ValueError('Unsupported held-home target or solver.')
@@ -131,10 +188,16 @@ def validate_spec(spec, *, physical=False):
                                        or target in ('pregrasp', 'carry') and solver == 'seeded_ompl')):
                 raise ValueError('The selected MTC solver does not support this target.')
             sequence.append((target, solver) if profile else ('target', target))
-        expected = WEIGH_RUN_STEPS if weigh_transfer else HELD_RUN_STEPS if held_home else FACE_RUN_STEPS if face_grasp else RUN_STEPS
+        expected = (HELD_PLACE_STEPS if held_place else WEIGH_RUN_STEPS if weigh_transfer
+                    else HELD_RUN_STEPS if held_home else FACE_RUN_STEPS if face_grasp else RUN_STEPS)
         allowed = ((expected, WEIGH_LEGACY_RUN_STEPS) if weigh_transfer else
                    (expected, expected[:-1], HELD_OBSERVATION_STEPS,
                     (*HELD_OBSERVATION_STEPS, ('home','ompl'))) if held_home else (expected,))
+        if held_place:
+            allowed += (tuple(step for step in expected if step[0] != 'exit'),)
+        if table:
+            # Keep saved routes without a second HOME executable and editable.
+            allowed = tuple(with_table_regrasp(steps, via_home=TABLE_HOME_TRANSIT in sequence) for steps in allowed)
         if physical and tuple(sequence) not in allowed:
             if face_grasp:
                 raise ValueError('Changing the specimen face MTC stage order or solvers requires the Plan only operation.')

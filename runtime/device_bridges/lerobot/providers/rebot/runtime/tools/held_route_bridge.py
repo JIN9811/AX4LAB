@@ -47,6 +47,15 @@ def environment_snapshot(scene):
     value.object_colors = []
     value.world = copy.copy(scene.world)
     value.world.collision_objects = [copy.copy(obj) for obj in scene.world.collision_objects if obj.id != SPECIMEN]
+    # MoveIt can reorder the world and rebase a collision object's origin
+    # onto its first primitive. Compare the same observed boxes in world
+    # coordinates, retaining the full dimensions and all other obstacles.
+    value.world.collision_objects.sort(key=lambda obj: obj.id)
+    for obj in value.world.collision_objects:
+        if obj.id == 'utm_platen_other_returns' and not (obj.meshes or obj.planes or obj.subframe_names):
+            origin = matrix(obj.pose)
+            obj.primitive_poses = [pose(np.round(origin @ matrix(p), 12)) for p in obj.primitive_poses]
+            obj.pose = pose(np.eye(4))
     # MoveIt also exports live preview TFs here. Only frames referenced by
     # collision geometry belong to the environment; world-frame CAD is already
     # fully positioned and must not change when a bed preview is smoothed.
@@ -74,13 +83,19 @@ def environment_signature(scene):
 class HeldRouteBridge:
     def init_held_routes(self,group):
         self.route_parameters=self.create_client(GetParameters,'/move_group/get_parameters',callback_group=group)
+        self.force_motion=self.create_client(SetParameters,'/planning/force_motion',callback_group=group)
         self.route_gripper_positions={side:self.create_client(SetParameters,'/hardware/planning_gripper_position/'+side,callback_group=group) for side in ('left','right')}
         self.route_lease_token=None;self.route_lease_reply={};self.route_lease_inflight=False
         self.route_lease_file=self.a.output/'route-lease.json'
         self.route_cleanup_token=json.loads(self.route_lease_file.read_text())['token'] if self.route_lease_file.exists() else None
         self.route_lease_pub=self.create_publisher(String,'/planning/scan_lease/request',10)
-        self.create_subscription(String,'/planning/scan_lease/status',self.on_route_lease_reply,10,callback_group=group)
-        self.create_timer(.5,self.renew_route_lease,callback_group=group)
+        # A camera callback or the planning-scene service may occupy all of
+        # Search's executor threads. Keep this clock on the live status executor.
+        self.route_lease_ack=0.
+        self.route_lease_rejected=False
+        clock=self.target_receiver.node
+        clock.create_subscription(String,'/planning/scan_lease/status',self.on_route_lease_reply,10)
+        clock.create_timer(.5,self.renew_route_lease)
         p=self.a.output/'held-cad.json'
         if p.exists():
             data=json.loads(p.read_text())
@@ -94,7 +109,12 @@ class HeldRouteBridge:
     def on_route_lease_reply(self,msg):
         try:data=json.loads(msg.data)
         except (ValueError,TypeError):return
-        self.route_lease_reply=data
+        if data.get('op')=='renew' and data.get('token')==self.route_lease_token:
+            self.route_lease_rejected=not data.get('accepted')
+            if not self.route_lease_rejected:self.route_lease_ack=time.monotonic()
+        # An outstanding heartbeat must never overwrite a matching claim or
+        # release reply before the worker has read it.
+        if data.get('request_id')!='heartbeat':self.route_lease_reply=data
         if data.get('op')=='release' and data.get('token')==self.route_cleanup_token and (data.get('accepted') or data.get('owner') is None):
             self.route_cleanup_token=None;self.route_lease_file.unlink(missing_ok=True)
     def renew_route_lease(self):
@@ -113,13 +133,33 @@ class HeldRouteBridge:
             while time.monotonic()<deadline:
                 r=self.route_lease_reply
                 if r.get('request_id')==request_id and r.get('token')==token:
-                    if not r.get('accepted'):raise RuntimeError('Route reservation rejected: '+str(r))
+                    if not r.get('accepted'):
+                        if op=='renew' and r.get('owner')==token and r.get('stale'):
+                            return False
+                        raise RuntimeError('Route reservation rejected: '+str(r))
                     self.route_lease_token=token if op!='release' else None;self.route_cleanup_token=None
+                    self.route_lease_ack=time.monotonic() if op!='release' else 0.
+                    self.route_lease_rejected=False
                     if op=='release':self.route_lease_file.unlink(missing_ok=True)
-                    return
+                    return True
                 time.sleep(.02)
             raise RuntimeError('Route reservation unconfirmed')
         finally:self.route_lease_inflight=False
+    def refresh_view_lease(self):
+        """Repair only our own expired reservation before an empty departure."""
+        if not self.route_lease_rejected and time.monotonic()-self.route_lease_ack<1.5:
+            return
+        if not self.route_lease_token or self.moving or self.goal is not None or self.stop_event.is_set():
+            raise RuntimeError('Not stationary for observation reservation renewal')
+        if self.route_lease('renew'):
+            return
+        # An expired token is still owned until the controller accepts an
+        # explicit idle release. Never resubmit a dispatched trajectory.
+        self.assert_scan_empty()
+        self.pick_check()
+        self.route_lease('release')
+        self.route_lease('claim')
+        self.log('MTC_VIEW_LEASE_REACQUIRED',side=self.side)
     def finish_route_lease(self):
         try:
             if self.goal:

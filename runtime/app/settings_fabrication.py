@@ -73,6 +73,7 @@ def _observe(target, path, values, *context):
 
 _PRINT_FIELDS = (
     _field("xy_speed_scale_percent", "XY speed scale", "number", min=1, max=100, unit="%"),
+    _field("preserve_purge_line", "Keep purge line", "boolean"),
     _field("slow_first_layer_enabled", "Slow first layer", "boolean"),
     _field("first_layer_speed_mm_s", "First layer speed", "number", min=3, max=60, unit="mm/s",
            visible_when={"field": "slow_first_layer_enabled", "equals": True}),
@@ -94,6 +95,9 @@ _PRINT_EXCLUDED = _excluded("Printer, slicer, material and specimen editor only"
 _FINISH_FIELDS = (
     _field("post_print_action", "Post-print action", "enum",
            options=["default", "lower_bed", "auto_eject"]),
+    _field("monitored_park", "Wait for measured bed temperature ≤ 35 °C", "boolean",
+           description="The bridge resumes the X2D cooling hold before lowering the bed.",
+           visible_when={"field": "post_print_action", "equals": "lower_bed"}),
     _field("ejection_bed_c", "Ejection bed temperature", "integer", min=40, max=100, step=60,
            unit="°C", description="40 or 100 only; enabling without a temperature uses 40.",
            visible_when={"field": "post_print_action", "equals": "auto_eject"}),
@@ -118,6 +122,8 @@ def _validate_finish(before, values):
     supplied = "ejection_bed_c" in before.requested
     if action != "auto_eject" and supplied:
         raise ValueError("Temperature applies only to Auto Ejection")
+    if action != "lower_bed" and "monitored_park" in before.requested and values["monitored_park"]:
+        raise ValueError("Measured cooling applies only to Lower Bed")
     if not supplied:
         values["ejection_bed_c"] = 40
     request = PrinterAutoejectionConfigRequest.model_validate(values, strict=True)
@@ -216,7 +222,7 @@ def register_printer(app, services, save_profile, save_finish):
 
 
 _INFERENCE_FIELDS = (
-    _field("rollout_inference_type", "Inference mode", "enum", options=["default", "sync", "rtc"],
+    _field("rollout_inference_type", "Inference mode", "enum", options=["default", "sync", "rtc", "remote"],
            description="Default uses the policy's own inference mode. RTC requires a compatible policy."),
     _field("rollout_linear_enabled", "Linear interpolation", "boolean"),
     _field("rollout_linear_hz", "Interpolation rate", "integer", min=1, max=100, unit="Hz",
@@ -226,6 +232,7 @@ _INFERENCE_FIELDS = (
 # The settings endpoints share the large LeRobot action request. Do not silently
 # exempt future controls added to it, even if they are currently GUI-only.
 _ROBOT_EXCLUDED = _excluded("Outside inference settings: jobs, policy, data or safety controls", """
+    rollout_remote_endpoint_id
     mode runtime_mode profile_id observation_pipeline_id session_id replay_episode run_id loop_id
     specimen_id handoff_token handoff_run_id plc_rollout_stop_enabled isaac_mirror_enabled
     isaac_mirror_endpoint isaac_mirror_sample_hz isaac_mirror_timeout_s isaac_mirror_max_samples
@@ -284,7 +291,7 @@ _AGENT_EXCLUDED = _ROBOT_EXCLUDED | _excluded("Task and run identity", """
         dataset_root dataset_repo_id task_id skill_id source_location target_location task_instruction
         policy_backend continuous_rollout rollout_action_clamp rollout_linear_enabled rollout_linear_hz
         rollout_max_relative_target rollout_shoulder_lift_backstop rollout_temporal_ensemble
-        rollout_temporal_ensemble_coeff rollout_inference_type rollout_rtc_execution_horizon
+        rollout_temporal_ensemble_coeff rollout_inference_type rollout_remote_endpoint_id rollout_rtc_execution_horizon
         rollout_rtc_max_guidance_weight rollout_action_queue_size_to_get_new_actions max_duration_s observation
     """.split()
 }
@@ -318,6 +325,10 @@ def _inference_request(values, task=None):
         row = profile
     if row["rollout_inference_type"] == "rtc" and row["policy_type"] not in {"smolvla", "pi0", "pi05", "pi0fast"}:
         raise ValueError("Policy does not support RTC")
+    if row["rollout_inference_type"] == "remote" and (
+        row["policy_type"] != "smolvla" or not row.get("rollout_remote_endpoint_id")
+    ):
+        raise ValueError("Select a remote SmolVLA deployment in LeRobot first")
     model = ManipulationAgentBridgeRequest if task else LeRobotAPIRequest
     return model.model_validate(profile, strict=True)
 

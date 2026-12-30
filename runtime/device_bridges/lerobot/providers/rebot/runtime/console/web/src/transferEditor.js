@@ -16,20 +16,26 @@ export function transferGraph(spec) {
  return graph;
 }
 export function transferDefaultPath(spec) {return spec?.branches?.length===1?[spec.branches[0].id]:[];}
+export function supportsTransferStage(spec,variant){
+ return variant.kind==='stage'&&(['MoveTo','ModifyPlanningScene'].includes(variant.type)||
+  variant.type==='MoveRelative'&&spec?.grasp_profile==='held_home'||
+  variant.type==='ReadMeasurement'&&spec?.grasp_profile===WEIGH_TRANSFER_PROFILE);
+}
 export function transferAddProblem(spec,path,variant) {
  if(!isMtcDraft(spec))return '이송 정의를 불러오는 중입니다.';
  if(variant.kind!=='stage')return '작업 형식의 노드는 작업 트리에서 추가하세요.';
  const branch=spec.branches.find(branch=>branch.id===path[0]);
  if(!path.length)return variant.type!=='SerialContainer'?'후보 루트에는 SerialContainer를 추가하고 하위 단계를 여세요.':spec.branches.length>=MTC_MAX_BRANCHES?'최대 4개 브랜치를 추가할 수 있습니다.':'';
  if(!branch||path.length!==1)return '하위 MTC 그래프를 찾을 수 없습니다.';
- if(!['MoveTo','ModifyPlanningScene',...(spec.grasp_profile==='held_home'?['MoveRelative']:[]),...(spec.grasp_profile===WEIGH_TRANSFER_PROFILE?['ReadMeasurement']:[])].includes(variant.type))return '이송 브랜치는 MoveTo와 ModifyPlanningScene을 지원합니다. 다른 형식은 작업 트리에서 구성하세요.';
- return branch.stages.length>=mtcStageLimit(spec.grasp_profile)?`A branch supports up to ${mtcStageLimit(spec.grasp_profile)} stages.`:'';
+ if(!supportsTransferStage(spec,variant))return '이송 브랜치는 MoveTo와 ModifyPlanningScene을 지원합니다. 다른 형식은 작업 트리에서 구성하세요.';
+ const limit=mtcStageLimit(spec.grasp_profile,spec.table_regrasp);
+ return branch.stages.length>=limit?`A branch supports up to ${limit} stages.`:'';
 }
 export const transferCanConnect=(graph,from,to)=>from!==to&&graph.nodes.some(n=>n.id===from)&&graph.nodes.some(n=>n.id===to)&&!graph.edges.some(e=>e.from===from&&e.to===to);
 export function transferDetail(spec,stage,t) {
  if(stage.type==='SerialContainer')return t('{count}개 단계',{count:stage.children.nodes.length});
  const p=stage.params;
- return p.operation?`${t(MTC_OPERATIONS[p.operation])} · ${p.timeout_s}s`:p.action?t(mtcActions(spec.grasp_profile)[p.action]):`${t(mtcTargets(spec.grasp_profile)[p.target])} · ${MTC_SOLVERS[p.solver]}`;
+ return p.operation?`${t(MTC_OPERATIONS[p.operation])} · ${p.timeout_s}s`:p.action?t(mtcActions(spec.grasp_profile,spec.table_regrasp)[p.action]):`${t(mtcTargets(spec.grasp_profile,spec.table_regrasp)[p.target])} · ${MTC_SOLVERS[p.solver]}`;
 }
 export function editTransfer(spec,path,change,t=x=>x) {
  if(!isMtcDraft(spec))throw new Error('이송 정의를 불러오는 중입니다.');
@@ -41,7 +47,7 @@ export function editTransfer(spec,path,change,t=x=>x) {
   const {clip}=change;
   if(clip.kind!=='transfer'||clip.profile!==spec.grasp_profile||clip.branch!==!!branch)
    throw new Error('Copy items from the same transfer profile and level.');
-  const limit=branch?mtcStageLimit(spec.grasp_profile):MTC_MAX_BRANCHES;
+  const limit=branch?mtcStageLimit(spec.grasp_profile,spec.table_regrasp):MTC_MAX_BRANCHES;
   if(list.length+clip.items.length>limit)throw new Error('The selection exceeds the transfer limit.');
   const items=structuredClone(clip.items);
   const fresh=()=>`copy-${crypto.randomUUID().slice(0,8)}`;

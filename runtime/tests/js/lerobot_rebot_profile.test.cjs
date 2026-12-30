@@ -21,25 +21,67 @@ test('native controls choose the selected profile session, not the latest other 
   assert.equal(context.sessionPayload('record').session_id, '');
 });
 
+test('Physical Skills selects the same dataset and robot for training, status and cancellation only', () => {
+  const data = {repo_id:'skills-train/demo-r2', path:'/tmp/demo/r2/lerobot', profile_id:'rebot_b601_rs',
+    instruction:'Pick a specimen', physical_skill:true};
+  const context = vm.createContext({skillTrainingSource:data, profileSelect:{value:'robotis_omx_ai'},
+    basePayload: overrides=>({profile_id:'robotis_omx_ai',...overrides}), trainResumeInput:{},
+    boolValue:()=>false,trainDatasetRepoValue:()=>'original/set',
+    managedSources:new Map([[data.repo_id,data]]), lastSessionByWorkflow:{train:'omx_train'},
+    isActiveSession:()=>true, lastSessions:[
+      {session_id:'b601_train',workflow:'train',profile_id:'rebot_b601_rs'},
+      {session_id:'omx_train',workflow:'train',profile_id:'robotis_omx_ai'},
+    ]});
+  for(const fn of ['trainPayload','sessionPayload','datasetManageSelectedRepo','datasetManageSource'])load(fn,context);
+  assert.equal(context.datasetManageSource({value:data.repo_id}).dataset_path,data.path);
+  assert.equal(context.trainPayload().dataset_path,data.path);
+  assert.equal(context.trainPayload().profile_id,data.profile_id);
+  assert.equal(context.sessionPayload('train').session_id,'b601_train');
+  assert.equal(context.sessionPayload('record').profile_id,'robotis_omx_ai');
+  context.skillTrainingSource=null;
+  assert.equal(context.trainPayload().dataset_repo_id,'original/set');
+  assert.equal(context.sessionPayload('train').session_id,'omx_train');
+});
+
 test('native editor survives refresh and OMX returns to its original controls', () => {
   const elements = {};
   const $ = id => elements[id] ||= {value: '', dataset: {}, disabled: false,
     classList: {toggle(name, value) { this[name] = value; }}, closest() { return null; }};
-  const context = vm.createContext({$, document: {querySelectorAll: () => []}, fpsInput: $('fps')});
+  const variants = ['rebot', 'omx', 'quest'].map(kind => {
+    const node = $(kind);
+    node.dataset.profileUi = kind;
+    return node;
+  });
+  const context = vm.createContext({$, document: {querySelectorAll: selector =>
+    selector === '[data-profile-ui]' ? variants : []}, fpsInput: $('fps')});
   load('renderRebotSettings', context);
   const data = {rebot_native_settings: {rebot_b601_rs: {python: '/native/python', config: {fps: 30}}}};
   context.renderRebotSettings(data, {profile_id: 'rebot_b601_rs'});
   assert.equal($('lerobot-rebot-python').value, '/native/python');
   assert.equal($('fps').value, '30');
-  assert.equal($('training-card').classList['rebot-hidden'], true);
-  assert.notEqual($('manipulation-agent-card').classList['rebot-hidden'], true);
+  const template = fs.readFileSync(require('node:path').join(__dirname, '../../web/templates/lerobot.html'), 'utf8');
+  const nav = template.match(/<nav class="panel lerobot-quick-nav"[\s\S]*?<\/nav>/)[0];
+  const sections = [...nav.matchAll(/href="#([^"]+)"/g)].map(m => m[1]);
+  assert.equal(sections.length, 12);
+  function checkSections() {
+    for (const id of [...sections, 'isaac-lab-tab-button']) {
+      assert.notEqual($(id).classList['rebot-hidden'], true, id);
+      assert.notEqual($(id).classList.hidden, true, id);
+      assert.notEqual($(id).hidden, true, id);
+    }
+    assert.equal($('btn-train-start').disabled, false);
+  }
+  checkSections();
+  assert.deepEqual(variants.map(n => n.classList['rebot-hidden']), [false,true,true]);
   $('lerobot-rebot-config').value = 'operator edit';
   context.renderRebotSettings(data, {profile_id: 'rebot_b601_rs'});
   assert.equal($('lerobot-rebot-config').value, 'operator edit');
+  context.renderRebotSettings(data, {profile_id: 'rebot_b601_rs_quest'});
+  checkSections();
+  assert.deepEqual(variants.map(n => n.classList['rebot-hidden']), [false,true,false]);
   context.renderRebotSettings(data, {profile_id: 'robotis_omx_ai'});
-  assert.equal($('device-port-setup').classList.hidden, false);
-  assert.equal($('training-card').classList['rebot-hidden'], false);
-  assert.equal($('btn-train-start').disabled, false);
+  checkSections();
+  assert.deepEqual(variants.map(n => n.classList['rebot-hidden']), [true,false,true]);
 });
 
 test('episode controls require a matching active recording and a known session list', () => {
@@ -104,4 +146,26 @@ test('a blocked Isaac job cannot replace the last successful output', () => {
   c.reportIsaacJob({job_id:'b',status:'BLOCKED',dataset_path:'ds2',output_root:'/other'});
   assert.match(elements['isaac-last-output'].textContent,/a · ds1 · \/first/);
   assert.match(elements['isaac-job-evidence'].textContent,/b · BLOCKED · ds2 · \/other/);
+});
+
+const b601 = vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname,
+  '../../web/static/lerobot_b601.js'), 'utf8') + '\nB601Panel');
+
+test('B601 telemetry uses the last completed SENT frame and preserves signed gripper values', () => {
+  const frame = b601.readFrame('NAME | SENT °\nleft_gripper.pos | -269.60\nright_gripper.pos | 0.00\n' +
+    '\x1b[17ATeleop loop time: 33.44ms (30 Hz)\nNAME | SENT °\nleft_gripper.pos | -250.00\n');
+  assert.equal(frame.values.get('left_gripper'), -269.6);
+  assert.equal(frame.values.get('right_gripper'), 0);
+  assert.equal(frame.rate, '30');
+  assert.equal(b601.readFrame('Teleop loop time: 34.05ms (29 Hz)').values.size, 0);
+  assert.equal(b601.readFrame('').rate, null);
+});
+
+test('B601 evidence includes wrist cameras without swapping physical ports', () => {
+  const config = { robot: {left_arm_config:{port:'can1',cameras:{wrist:{}}},
+    right_arm_config:{port:'can0',cameras:{wrist:{}}}, cameras:{front:{}}},
+    teleop:{swap_arms:true}, fps:30 };
+  assert.equal(b601.summary(config), 'Crossed · can1 / can0 · Front + Left wrist + Right wrist · 30 FPS');
+  config.teleop.swap_arms = false;
+  assert.match(b601.summary(config), /^Direct · can1 \/ can0/);
 });

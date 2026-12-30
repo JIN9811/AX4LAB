@@ -253,6 +253,10 @@ class SpecimenReset:
                         or (preparing and getattr(self,'route_lease_token',None))):
                     raise RuntimeError('Specimen cleanup waits for completed, idle work')
                 self.busy=True
+                # A new task claims an idle worker after the previous planner
+                # acknowledged cancellation. A later stop still cancels this read.
+                if preparing and getattr(self, 'phase', None) == 'CANCELED':
+                    self.stop_event.clear()
                 # Scoped to this claimed command; direct/manual resets keep
                 # their existing API and a rejected concurrent call cannot
                 # replace the active command's timing record.
@@ -294,14 +298,8 @@ class SpecimenReset:
         request.components.components=(PlanningSceneComponents.ROBOT_STATE_ATTACHED_OBJECTS |
                                        PlanningSceneComponents.WORLD_OBJECT_NAMES)
         def read_scene():
-            # Request current poses, ACM and attachments every time. Only
-            # identical immutable mesh buffers are interned by the reader.
-            planner = getattr(self, 'pick_planner', None)
-            if planner is not None and planner.status().get('ready') and not planner.lock.locked():
-                try:
-                    return planner.scene()
-                except (OSError, RuntimeError, ValueError, KeyError):
-                    pass
+            # pick_service already falls back to a fresh snapshot on lost
+            # replies. Avoid queueing behind a full planner snapshot here.
             return self.pick_service(self.pick_scene,request).scene
         with cleanup_phase(self,'scene_read'):
             scene=read_scene()

@@ -1,5 +1,6 @@
 """Bounded asynchronous LeRobot recording; errors never control the robot."""
 import json
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import queue
@@ -11,10 +12,12 @@ from .media_core import build_features, JOINT_NAMES, JOINT_UNITS
 
 
 class StrictImageWriter:
-    """At most one RGB-D sample in flight; propagate disk errors to recorder."""
+    """Overlap two three-camera RGB-D samples on the recorder thread only."""
+    max_pending = 12
+
     def __init__(self):
         self.pool=ThreadPoolExecutor(max_workers=4,thread_name_prefix='media-image')
-        self.pending=[]
+        self.pending=deque()
 
     @staticmethod
     def _write(image,path,compress_level):
@@ -25,16 +28,18 @@ class StrictImageWriter:
         img.save(path,**kwargs)  # deliberately propagate, unlike upstream write_image
 
     def save_image(self,image,fpath,compress_level=1):
-        if len(self.pending)>=6:raise RuntimeError('image frame barrier was not drained')
+        # A slow RGB encode must not keep the other writers idle. Backpressure
+        # stays on this writer, never the sampling or camera callback threads.
+        while self.pending and (self.pending[0].done() or len(self.pending)>=self.max_pending):
+            self.pending.popleft().result()
         self.pending.append(self.pool.submit(self._write,image,fpath,compress_level))
 
-    def wait_until_done(self):
-        pending,self.pending=self.pending,[]
+    def wait_until_done(self, *, discard=False):
         error=None
-        for future in pending:
-            try:future.result()
+        while self.pending:
+            try:self.pending.popleft().result()
             except Exception as exc:error=error or exc
-        if error:raise error
+        if error and not discard:raise error
 
     def stop(self):
         try:self.wait_until_done()
@@ -49,9 +54,14 @@ class CheckedDataset:
 
     def __getattr__(self,name):return getattr(self.dataset,name)
 
-    def add_frame(self,frame):
-        try:self.dataset.add_frame(frame)
-        finally:self.images.wait_until_done()
+    def flush_images(self):
+        self.images.wait_until_done()
+
+    def clear_episode_buffer(self):
+        # A discarded take can have failed writes. Finish every outstanding
+        # write before deleting files or reusing the episode index.
+        self.images.wait_until_done(discard=True)
+        self.dataset.clear_episode_buffer()
 
 
 def check_recording_mapping(path,current):
@@ -63,7 +73,7 @@ def check_recording_mapping(path,current):
         raise ValueError('Legacy dataset has no calibrated mapping; use a new recording root')
 
 
-def create_dataset(cameras, root, fps):
+def create_dataset(cameras, root, fps, *, streaming=False):
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
     from lerobot.configs.video import RGBEncoderConfig, DepthEncoderConfig
     if (root/'RECORDING_FAILED.json').exists():
@@ -73,6 +83,13 @@ def create_dataset(cameras, root, fps):
         rgb_encoder=RGBEncoderConfig(vcodec='h264',crf=18,preset='ultrafast'),
         depth_encoder=DepthEncoderConfig(depth_min=0.,depth_max=2.,use_log=False,
                                          extra_options={'x265-params':'lossless=1:pools=2:frame-threads=1'}))
+    if streaming:
+        # Each RGB and depth stream gets its own native encoder. Backpressure
+        # stays inside the isolated writer. Never drop just one camera.
+        options.update(streaming_encoding=True, encoder_queue_maxsize=32, encoder_drop_on_full=False,
+                       depth_encoder=DepthEncoderConfig(depth_min=0.,depth_max=2.,use_log=False,
+                           preset='ultrafast',g=2,extra_options={'x265-params':
+                               'lossless=1:pools=2:frame-threads=2:log-level=error'}))
     conversion=mapping_metadata()
     if (root/'meta'/'info.json').exists():
         check_recording_mapping(root/'meta'/'vr_media.json',conversion)
@@ -92,7 +109,7 @@ def create_dataset(cameras, root, fps):
         'depth':'metres; zero invalid; LeRobot 12-bit linear [0,2]m, quantization step 2/4095m',
         'cameras':cameras,'record_fps':fps,
     },indent=2))
-    return CheckedDataset(dataset)
+    return dataset if streaming else CheckedDataset(dataset)
 
 
 class Recorder:
@@ -158,7 +175,8 @@ class Recorder:
             try:
                 if op=='close':
                     if self.dataset:
-                        self.dataset.clear_episode_buffer();self.dataset.finalize()
+                        try:self.dataset.clear_episode_buffer()
+                        finally:self.dataset.finalize()
                     return
                 if op=='start':
                     if self.dataset is None:
@@ -174,6 +192,14 @@ class Recorder:
                     with self.lock:
                         if self.state!='saving':continue
                         if not self.frames:raise RuntimeError('cannot save an empty episode')
+                    # A failed temporary image is recoverable by discarding
+                    # this take, whereas a partial metadata commit is fatal.
+                    flush=getattr(self.dataset,'flush_images',None)
+                    if flush is not None:
+                        try:flush()
+                        except Exception as exc:
+                            self.fail(exc)
+                            continue
                     self.dataset.save_episode(parallel_encoding=False)
                     self.dataset.finalize()
                     self.dataset=None

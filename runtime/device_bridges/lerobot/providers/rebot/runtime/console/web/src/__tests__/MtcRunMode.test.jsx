@@ -1,6 +1,6 @@
 import {fireEvent,render,screen} from '@testing-library/react';
 import {expect,it,vi} from 'vitest';
-import {createMtcTask,mtcRunRequirements} from '../model';
+import {callRevisions,createMtcTask,mtcRunRequirements} from '../model';
 import MtcTaskInspector from '../components/MtcTaskInspector';
 import Toolbar from '../components/Toolbar';
 
@@ -39,4 +39,15 @@ it('runs a native graph only when the physical executor is ready',()=>{
  expect(onRun).toHaveBeenCalledOnce();
  delete value.root.params.operation;
  expect(mtcRunRequirements(value.root).planOnly).toBe(true);
+});
+
+it('inherits the saved child mode and binds the displayed revisions for nested calls',()=>{
+ const root={id:'site',type:'CallTask',params:{task_id:'linked'},children:[]};
+ const tasks=[{id:'linked',revision:5,calls:{child:3},call_profile:[
+  {type:'MtcTask',params:{operation:'plan'}},{type:'MtcTransfer',params:{operation:'plan'}},
+ ]}];
+ expect(mtcRunRequirements(root,tasks)).toMatchObject({planOnly:true,nativePlanOnly:true,transferPlanOnly:true});
+ expect(callRevisions(root,tasks)).toEqual({linked:5,child:3});
+ tasks[0].call_profile[1].params.operation='run';
+ expect(mtcRunRequirements(root,tasks).planOnly).toBe(false);
 });

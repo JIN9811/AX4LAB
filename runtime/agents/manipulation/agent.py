@@ -113,6 +113,7 @@ class ManipulationAgent(BaseAgent):
         "rollout_temporal_ensemble": ("lerobot_rollout_temporal_ensemble",),
         "rollout_temporal_ensemble_coeff": ("lerobot_rollout_temporal_ensemble_coeff",),
         "rollout_inference_type": ("lerobot_rollout_inference_type",),
+        "rollout_remote_endpoint_id": ("lerobot_rollout_remote_endpoint_id",),
         "rollout_rtc_execution_horizon": ("lerobot_rollout_rtc_execution_horizon",),
         "rollout_rtc_max_guidance_weight": ("lerobot_rollout_rtc_max_guidance_weight",),
         "rollout_action_queue_size_to_get_new_actions": (
@@ -625,6 +626,13 @@ class ManipulationAgent(BaseAgent):
             "protocol_note": protocol_note,
         }
 
+    @staticmethod
+    def _policy_reference(payload):
+        if payload.get("rollout_inference_type") == "remote":
+            key = payload.get("rollout_remote_endpoint_id")
+            return f"remote://{key}" if key and payload.get("policy_type") == "smolvla" else ""
+        return payload.get("policy_path") or payload.get("policy_checkpoint_path") or payload.get("policy_repo_id") or ""
+
     def _policy_plan(self, state, spec, strategy, physical_printer_tail, device_workspace_bridge):
         """Static policy inputs only. Session, observation and execution controls are bound later."""
         profile_id = str(spec.get("lerobot_profile_id") or spec.get("robot_profile_id") or spec.get("profile_id") or "").strip()
@@ -655,6 +663,11 @@ class ManipulationAgent(BaseAgent):
             policy_repo_id = ""
         if state.mode == Mode.TEST and not physical_printer_tail and not policy_path and not policy_checkpoint_path and not policy_repo_id:
             policy_path = "fake://pi05_policy" if is_pi05 else "fake://policy"
+        inference = str(spec.get("lerobot_rollout_inference_type") or spec.get("rollout_inference_type") or ("rtc" if is_pi05 else "")).strip().lower()
+        endpoint_id = ""
+        if inference == "remote":
+            endpoint_id = str(spec.get("lerobot_rollout_remote_endpoint_id") or spec.get("rollout_remote_endpoint_id") or "")
+            policy_path = policy_checkpoint_path = policy_repo_id = ""
         episode_s = self._safe_float(spec.get("lerobot_rollout_episode_s") or spec.get("rollout_episode_s"), 30.0 if is_pi05 else 5.0)
         return {
             "profile_id": profile_id,
@@ -709,7 +722,8 @@ class ManipulationAgent(BaseAgent):
                 spec.get("lerobot_rollout_temporal_ensemble_coeff", spec.get("rollout_temporal_ensemble_coeff")),
                 0.01,
             ),
-            "rollout_inference_type": str(spec.get("lerobot_rollout_inference_type") or spec.get("rollout_inference_type") or ("rtc" if is_pi05 else "")),
+            "rollout_inference_type": inference,
+            "rollout_remote_endpoint_id": endpoint_id,
             "rollout_rtc_execution_horizon": spec.get("lerobot_rollout_rtc_execution_horizon")
             or spec.get("rollout_rtc_execution_horizon"),
             "rollout_rtc_max_guidance_weight": spec.get(
@@ -893,7 +907,7 @@ class ManipulationAgent(BaseAgent):
             blocking.extend(saved_task.blockers(state, payload))
         if strategy == "fixed_kinematic" and (state.mode == Mode.LIVE or payload.get("runtime_mode") == "live"):
             blocking.append("live_pick_place_requires_saved_task_or_policy")
-        policy_ref = payload.get("policy_path") or payload.get("policy_checkpoint_path") or payload.get("policy_repo_id")
+        policy_ref = self._policy_reference(payload)
         physical_execution = payload.get("runtime_mode") == "live" or state.mode == Mode.LIVE
         valid_policy = bool(policy_ref) and not (physical_execution and str(policy_ref).startswith("fake://"))
         policy_type = self._canonical_policy_type(payload.get("policy_type"))
@@ -1533,7 +1547,7 @@ class ManipulationAgent(BaseAgent):
             policy_runtime = {
                 "schema": "atr.lerobot.policy_runtime.v1",
                 "policy_type": payload.get("policy_type", ""),
-                "policy_ref": payload.get("policy_path") or payload.get("policy_checkpoint_path") or payload.get("policy_repo_id") or response.get("checkpoint_path", ""),
+                "policy_ref": self._policy_reference(payload) or response.get("checkpoint_path", ""),
                 "inference_type": payload.get("rollout_inference_type", ""),
                 "session_id": response.get("session_id", ""),
                 "pid": response.get("pid"),
@@ -1589,7 +1603,7 @@ class ManipulationAgent(BaseAgent):
         robot_task_result: dict[str, Any],
     ) -> dict[str, Any]:
         task_def = self._task_definition(task_id)
-        policy_ref = payload.get("policy_path") or payload.get("policy_checkpoint_path") or payload.get("policy_repo_id") or ""
+        policy_ref = self._policy_reference(payload)
         runtime_contract = self._runtime_contract_blocks(payload=payload, response=response, preflight=preflight, vision_context=vision_context)
         return {
             "schema": "manipulation_report.v1",

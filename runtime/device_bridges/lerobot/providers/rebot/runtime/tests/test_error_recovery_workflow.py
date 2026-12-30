@@ -23,6 +23,15 @@ class Backend:
     def cleanup(self,*a):self.call('cleanup',*a)
 
 class WorkflowTests(unittest.TestCase):
+    def test_reset_retains_hold_without_home(self):
+        b=Backend()
+        recover_and_home(b,'a',home=False)
+        self.assertEqual([v for v in b.calls if v[0]=='owner'],[('owner','start')])
+        self.assertIn(('wait_recovered','a'),b.calls)
+        self.assertFalse(any(call[0] in ('mode','home','wait_home') for call in b.calls))
+        self.assertIn(('cleanup','a',True,True),b.calls)
+        self.assertIn('HOLD',b.calls[-1][-1])
+
     def test_success_is_scoped_and_does_not_resume_work(self):
         b=Backend();recover_and_home(b,'a')
         names=[v[0] for v in b.calls]

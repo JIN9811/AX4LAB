@@ -5,7 +5,7 @@ import subprocess
 import sys
 import time
 
-CHANNELS={'states':b'q','commands':b'a','status':b's','contact':b'c'}
+CHANNELS={'states':b'q','commands':b'a','status':b's','contact':b'c','torque':b't'}
 MAX_PACKET=65536
 
 

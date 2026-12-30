@@ -61,6 +61,10 @@ def plan_connected(planner, host, mounted, canceled, prepare):
 
     def complete(folder):
         lane = ContinuationLane(folder, finished)
+        # The native continuation borrows its parent's pipeline. It can still
+        # consume a ranked queue one graph at a time on that same snapshot.
+        lane.candidate_queue = getattr(planner, 'candidate_queue', False) is True
+        lane.plan_after_rank = getattr(planner, 'plan_after_rank', False) is True
         try:
             prepare(lane)
             lane._send(accepted=True)

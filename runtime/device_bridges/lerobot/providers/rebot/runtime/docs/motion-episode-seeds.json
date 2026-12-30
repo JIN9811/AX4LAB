@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "purpose": "B601 physical demonstration collection plan",
+  "status": "planned",
+  "target": "physical",
+  "source": "motion_planning",
+  "episode_unit": "one complete executed transfer from home to home",
+  "axis_frame": "specimen_as_printed",
+  "instruction_presets": [
+    {"group": "printer_pick", "instruction": "PRINTER PICK"},
+    {"group": "weigh", "instruction": "WEIGH"},
+    {"group": "table_place", "instruction": "TABLE PLACE"},
+    {"group": "axis_pick", "instruction": "X PICK", "match": {"mtc.table_regrasp.axis": "x"}},
+    {"group": "axis_pick", "instruction": "Y PICK", "match": {"mtc.table_regrasp.axis": "y"}},
+    {"group": "axis_pick", "instruction": "Z PICK", "match": {"mtc.grasp_profile": "weigh_transfer", "mtc.table_regrasp": null}},
+    {"group": "home", "instruction": "HOMEPOSE"}
+  ],
+  "instruction_template": "Use the {arm} arm to pick the specimen from the {arm} printer, weigh it, {placement_instruction}, release it on the UTM and return home.",
+  "placement_instructions": {
+    "z": "keep its printed Z axis vertical",
+    "x": "set it flat on the table and regrasp it to turn its printed X axis vertical",
+    "y": "set it flat on the table and regrasp it to turn its printed Y axis vertical"
+  },
+  "conditions": {
+    "nominal": "First independent print and transfer of this arm and axis pair.",
+    "repeat": "Another physical specimen and transfer. Retain the observed initial pose and lighting.",
+    "held_out_repeat": "A separate physical print and recording session held out before augmentation."
+  },
+  "slots": [
+    {"seed_id": "S01", "arm": "right", "axis": "z", "task_id": "printer-scale-utm-right", "condition": "nominal", "split": "train"},
+    {"seed_id": "S02", "arm": "left",  "axis": "z", "task_id": "printer-scale-utm-left",  "condition": "nominal", "split": "train"},
+    {"seed_id": "S03", "arm": "right", "axis": "x", "task_id": "printer-scale-table-x-utm-right", "condition": "nominal", "split": "train"},
+    {"seed_id": "S04", "arm": "left",  "axis": "x", "task_id": "printer-scale-table-x-utm-left",  "condition": "nominal", "split": "train"},
+    {"seed_id": "S05", "arm": "right", "axis": "y", "task_id": "printer-scale-table-y-utm-right", "condition": "nominal", "split": "train"},
+    {"seed_id": "S06", "arm": "left",  "axis": "y", "task_id": "printer-scale-table-y-utm-left",  "condition": "nominal", "split": "train"},
+    {"seed_id": "S07", "arm": "left",  "axis": "x", "task_id": "printer-scale-table-x-utm-left",  "condition": "repeat", "split": "train"},
+    {"seed_id": "S08", "arm": "right", "axis": "y", "task_id": "printer-scale-table-y-utm-right", "condition": "repeat", "split": "train"},
+    {"seed_id": "S09", "arm": "right", "axis": "x", "task_id": "printer-scale-table-x-utm-right", "condition": "held_out_repeat", "split": "holdout"},
+    {"seed_id": "S10", "arm": "left",  "axis": "y", "task_id": "printer-scale-table-y-utm-left",  "condition": "held_out_repeat", "split": "holdout"}
+  ],
+  "offline_pilot": {
+    "source_split": "train",
+    "retarget_attempts_per_seed": 5,
+    "renders_per_success_including_nominal": 3,
+    "light_multiplier_range": [0.90, 1.10],
+    "exposure_multiplier_range": [0.95, 1.05]
+  }
+}

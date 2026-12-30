@@ -111,7 +111,8 @@ def scale_observation(data,meta,camera,world,uv,valid,seed,reference=None):
  mask_info={'method':'rgb_depth_grabcut_native_points','retained_points':int(keep.sum()),'removed_coarse_points':int((coarse_keep&~keep).sum()),'foreground_contours_pixels':[cv2.approxPolyDP(v,1.,True)[:,0].tolist() for v in contours if cv2.contourArea(v)>20]}
  return world[keep],initial,{'local_xy':[.043,0],'world_xy':pan[:2].tolist(),'yaw_rad':yaw},{'pan_center_world_xy_m':pan[:2].tolist(),'pan_radius_mm':measured_radius*1000,'pan_pixel':center.tolist(),'body_bbox_pixels':[*low.tolist(),*(high-low+1).tolist()],'coarse_component_bbox_pixels':stats[label,:4].tolist(),'icp_mask':mask_info,'fascia_heading_deg':math.degrees(coarse_yaw),'fascia_axis_ratio':axis_ratio,'heading_deg':math.degrees(yaw),'heading_method':heading['method'],'heading':heading,'blue_components':len(components),'pan_plane_source':plane_source,'pan_depth_issue':depth_issue,'pan_height_measured':plane_source=='observed_pan_depth'}
 
-def measure_positions(capture,layout,targets,progress=lambda text:None):
+def measure_positions(capture,layout,targets,progress=lambda text:None,*,wrist_run=None):
+ capture_layout=layout
  capture=Path(capture);meta=json.loads((capture/'metadata.json').read_text());files=sorted(capture.glob('frame-*.npz'));indices=np.linspace(0,len(files)-1,min(4,len(files))).astype(int)
  if len(indices)<3:raise ValueError('동일 세션의 RGB-D가 최소3회 필요합니다')
  frames=[];rejections=[];support_planes=[];samples=[]
@@ -220,13 +221,25 @@ def measure_positions(capture,layout,targets,progress=lambda text:None):
     else:repeats.append(register_planar(voxel(np.vstack(parts[j::2])),ref['points'],ref['normals'],fit['xy_yaw'],max_translation=.04,max_yaw_deg=8,landmark=lm))
    delta=np.array(repeats[0]['xy_yaw'])-np.array(repeats[1]['xy_yaw']);spread=np.linalg.norm(delta[:2])*1000;angle=abs(math.degrees(math.atan2(np.sin(delta[2]),np.cos(delta[2]))));fit.update(repeat_translation_mm=float(spread),repeat_yaw_deg=float(angle),repeat_checks=repeats,seed_xy_yaw=initial.tolist())
    if spread>6 or angle>3 or not all(v['accepted'] for v in repeats):fit['accepted']=False;fit['issues'].append('반복 관측 결과가 일치하지 않습니다')
-   q=fit['xy_yaw'];new=np.eye(4);new[:3,:3]=Rotation.from_euler('z',q[2]).as_matrix();new[:3,3]=[q[0],q[1],t[2,3]];local=np.linalg.inv(poses[e['parent']])@new if e['parent'] else new
+   q=fit['xy_yaw'];new=np.eye(4);new[:3,:3]=Rotation.from_euler('z',q[2]).as_matrix();new[:3,3]=[q[0],q[1],t[2,3]]
+   if e['asset']=='printer' and fit['accepted']:
+    from paths import RUNTIME_ROOT
+    if wrist_run:
+     from paired_registration import measure_views, fuse_views
+     views=measure_views(RUNTIME_ROOT,wrist_run,capture_layout,target)
+     new,fit['registration']=fuse_views(new,views)
+    else:
+     from wrist_registration import fuse
+     new,fit['registration']=fuse(RUNTIME_ROOT,target,new,e['state']['bed_down_mm'])
+   local=np.linalg.inv(poses[e['parent']])@new if e['parent'] else new
    results[target]={'accepted':fit['accepted'],'xyz_mm':(local[:3,3]*1000).tolist(),'rpy_deg':Rotation.from_matrix(local[:3,:3]).as_euler('xyz',degrees=True).tolist(),'fit':fit,'landmark':landmark,'detections':detections,'world_xyz_m':new[:3,3].tolist(),'constraint':'XY/yaw measured; observed support Z via desk parent' if support['accepted'] else 'XY/yaw measured; support Z retained (measurement rejected)'}
   except ValueError as err:results[target]={'accepted':False,'reason':str(err)}
   result=results[target];result['pose_accepted']=result['accepted'];result['complete']=result['accepted']
   if e['asset']=='printer':
    progress(e['label']+' 베드 높이 측정 중');observations=[];errors=[]
    bed_pose=result['fit']['xy_yaw'] if result['pose_accepted'] else seed
+   if wrist_run and result['pose_accepted']:
+    bed_pose=[*result['world_xyz_m'][:2],bed_pose[2]]
    for d,m,camera,world,uv,valid in frames:
     try:observations.append(bed_surface(world,uv,valid,bed_pose,d['rgb'].shape))
     except ValueError as err:errors.append(str(err))

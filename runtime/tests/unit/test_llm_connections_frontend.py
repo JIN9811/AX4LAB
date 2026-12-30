@@ -180,6 +180,26 @@ assert.ok(host.children[1].children[1].children[0].textContent.includes('Worker'
 const officeActions=host.children[0].children[2].children,labActions=host.children[1].children[2].children;
 assert.equal(officeActions[1].dataset.endpointId,'office');assert.equal(officeActions[1].disabled,true);
 assert.equal(labActions[1].dataset.endpointId,'lab');assert.equal(labActions[1].disabled,false);
+window.AX4LABModelCards.setPending('office','unload');
+assert.equal(host.children[0].dataset.state,'unloading');
+assert.ok(host.children[0].children[1].children[2].textContent.includes('Unloading'));
+assert.equal(host.children[1].children[2].children[1].disabled,true);
+window.AX4LABModelCards.setPending(null);
+assert.equal(host.children[1].children[2].children[1].disabled,false);
+const cards=window.AX4LABModelCards;
+cards.render(cards.last[0], [
+ {model:'endpoint:office',deployment:'legacy',state:'unloaded'},
+ {model:'endpoint:lab',management_id:'docker:active',state:'loading',progress:'Warming up inference'}
+], {orchestrator_endpoint:'lab',worker_endpoint:'lab'}, {managedEnabled:true});
+assert.equal(host.children[0].dataset.endpointId,'lab');
+assert.match(host.children[0].children[1].children[0].textContent,/Orchestrator.*Worker.*Docker/);
+assert.match(host.children[0].children[1].children[2].textContent,/Warming up inference/);
+assert.match(host.children[1].children[1].children[0].textContent,/Unassigned.*Kubernetes/);
+cards.setError('office','DiskPressure');
+assert.equal(host.children[1].children[1].children[3].textContent,'DiskPressure');
+cards.setPending('office','load');
+assert.equal(host.children[1].children[1].children.length,3);
+assert.match(host.children[1].children[1].children[2].textContent,/Waiting for cluster/);
 """
     source = SOURCE.with_name('llm_model_cards.js')
     result = subprocess.run(['node', '-e', script, str(source)], capture_output=True, text=True)

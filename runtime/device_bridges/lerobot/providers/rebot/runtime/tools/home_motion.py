@@ -5,6 +5,7 @@ import time
 import numpy as np
 from moveit_msgs.msg import Constraints,JointConstraint,PlanningScene
 from workcell_contacts import fixed_support_contacts
+from retained_target import fresh_target
 import moveit_motion as motion
 
 
@@ -93,8 +94,8 @@ def execute(node,request,unchanged,side):
             trajectory=plan(node,request,scene)
         except motion.PlanningFailure:
             _,actual=node.state(True)
-            snapshot=node.pick_held
-            if snapshot is None or not 0<=time.monotonic()-snapshot[0]<=.1:
+            snapshot=fresh_target(node,.1)
+            if snapshot is None:
                 raise RuntimeError('Home separation requires fresh retained targets')
             held=dict(snapshot[1]);names=[f'{side}_joint{i}' for i in range(1,7)]
             if any(n not in held or not math.isfinite(held[n]) or

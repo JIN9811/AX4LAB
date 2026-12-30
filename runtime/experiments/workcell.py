@@ -9,11 +9,12 @@ from experiments.resource_claims import ClaimStore
 from utils.utm_clear_cycle import current_clear, matches, scope, motion_verified
 
 
-ROUTES = {
-    "printer-scale-utm-left": "printer_left",
-    "printer-scale-utm-right": "printer_right",
-    "mtc_workcell_transfer": "table",
+WEIGH_ROUTES = {
+    f"printer-scale-{via}utm-{side}": f"printer_{side}"
+    for side in ("left", "right")
+    for via in ("", "table-x-", "table-y-")
 }
+ROUTES = {**WEIGH_ROUTES, "mtc_workcell_transfer": "table"}
 
 
 class Busy(RuntimeError):
@@ -240,6 +241,30 @@ class Workcell(ClaimStore):
             db.execute("INSERT INTO manual_actions(owner,action) VALUES(?,?)", (key, action))
         return key
 
+    def pending_mtc_run(self):
+        """Return only the physical run that owns the manual reservation."""
+        if not self.path.exists():
+            return ""
+        with self.transaction() as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='manual_actions'").fetchone():
+                return ""
+            row = db.execute("SELECT session FROM manual_actions WHERE action='rs.run.start'").fetchone()
+            return row[0] if row else ""
+
+    def settle_idle_mtc(self, run, status):
+        """Settle a finished job only after the physical console reports idle and ready."""
+        backend = status.get("backend") or {}
+        if (run.get("execution_target") != "physical" or run.get("status") != "FAILED"
+                or not run.get("id") or "active_run" not in status or status["active_run"] is not None
+                or backend.get("ready") is not True or backend.get("busy") is not False
+                or backend.get("unresolved") is not False or backend.get("recovery_required") is not False
+                or (backend.get("execution_recovery") or {}).get("state") != "ready"):
+            return False
+        with self.transaction() as db:
+            row = db.execute("SELECT owner FROM manual_actions WHERE action='rs.run.start' AND session=?",
+                             (run["id"],)).fetchone()
+            return bool(row and self._release_manual(db, row[0]))
+
     def begin_mtc_recovery(self):
         """Serialize no-motion reconciliation, including for a failed manual task."""
         try:
@@ -337,21 +362,24 @@ class Workcell(ClaimStore):
             if not row:
                 return False
             action = row["action"]
-            if result.get("failure_code") == "RS_PLANNING_STARTUP_REJECTED":
+            if result.get("failure_code") in ("RS_PLANNING_STARTUP_REJECTED", "RS_FEEDBACK_ONLY"):
                 # A failed MAN launch can leave only a feedback reader. Settle
                 # its own service ticket, never a robot job or an experiment.
                 proof = result.get("startup_failure")
+                # A retained reader can predate a GUI retry. The synchronous
+                # feedback-only result is scoped to this start attempt.
+                start = "attempt_started" if result["failure_code"] == "RS_FEEDBACK_ONLY" else "owner_started"
                 if (action != "rs.service.start" or not synchronous or row["session"]
                         or set(result) != {"failure_code","service","success","outcome","message","startup_failure"}
                         or result["success"] is not False or result["service"] != "planning"
                         or result["outcome"] != "startup_failed" or not isinstance(proof, dict)
                         or proof.get("feedback_only") is not True or proof.get("container_running") is not False
                         or type(proof.get("controller_pid")) is not int or proof["controller_pid"] < 2
-                        or any(type(proof.get(k)) not in (int, float) for k in ("owner_started", "failed_at"))
+                        or any(type(proof.get(k)) not in (int, float) for k in (start, "failed_at"))
                         or dict(db.execute("SELECT resource,owner FROM cell_owners")) != {"utm_platen":key}):
                     return False
                 created = db.execute("SELECT unixepoch(?)", (row["created"],)).fetchone()[0]
-                if created is None or not created <= proof["owner_started"] <= proof["failed_at"]:
+                if created is None or not created <= proof[start] <= proof["failed_at"]:
                     return False
                 return self._release_manual(db, key)
             trace = result.get("step_trace") or []
@@ -605,6 +633,8 @@ def _confirmed_manual(result):
 
 def _terminal_manual(action, result):
     status = str(result.get("status", "")).upper()
+    if action == "rs.alignment.start":
+        return result.get("busy") is False and status in {"SUCCEEDED", "ERROR"}
     if action == "rs.recovery.start":
         return (result.get("busy") is False and result.get("available") is True
                 and not result.get("pending") and not result.get("unknown"))

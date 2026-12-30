@@ -30,6 +30,55 @@ const change=(name,value)=>fireEvent.change(screen.getByRole('combobox',{name}),
 const params=()=>JSON.parse(screen.getByLabelText('Task data').textContent);
 const addStage=preset=>{change('Stage to add',preset);click('Add stage');};
 
+it('edits compression and the table point from the common transfer inspector, with undo',()=>{
+ render(<Harness/>);
+ expect(screen.queryByLabelText('Compression axis')).toBeNull();
+ click('Load weighing and UTM transfer');
+ change('Arm','left');
+ const direct=params();
+ expect(screen.getByLabelText('Compression axis')).toHaveValue('z');
+ expect(direct.mtc).not.toHaveProperty('table_regrasp');
+ change('Compression axis','x');
+ expect(screen.getByLabelText('Table X (mm)')).toHaveValue(345);
+ expect(screen.getByLabelText('Table Y (mm)')).toHaveValue(85);
+ for(const [label,value] of [['Table X (mm)','430.5'],['Table Y (mm)','-105'],['Print yaw (°)','-12.5']]){
+  fireEvent.change(screen.getByLabelText(label),{target:{value}});
+ }
+ click('Carry to table');
+ expect(screen.getByLabelText('Target')).toHaveValue('table_carry');
+ expect(screen.getByLabelText('Solver')).toHaveValue('seeded_ompl');
+ fireEvent.change(screen.getByLabelText('Stage name'),{target:{value:'Table approach'}});
+ const branches=params().mtc.branches;
+ change('Compression axis','y');
+ const lateral=params();
+ expect(lateral.mtc.table_regrasp).toEqual({axis:'y',point_xy_m:[.4305,-.105],print_yaw_deg:-12.5});
+ expect(lateral.mtc.branches).toEqual(branches);
+ expect(lateral.operation).toBe('run');
+ change('Compression axis','z');
+ expect(params()).toEqual(direct);
+ expect(screen.queryByLabelText('Print yaw (°)')).toBeNull();
+ click('Undo');
+ expect(params()).toEqual(lateral);
+});
+
+it.each(['printer_left','printer_right'])('can start from HOME for %s and undo without changing the route',source=>{
+ const initialTask=structuredClone(task);
+ Object.assign(initialTask.root.params,{source,destination:'table',arm:source.slice(8)});
+ render(<Harness initialTask={initialTask} showStageEditor={false}/>);
+ click('Load grasp and return home');
+ const initial=params();
+ const option=screen.getByRole('option',{name:'Return HOME before pickup'});
+ change('During GraspNet',option.value);
+ expect(params()).toEqual({...initial,mtc:{...initial.mtc,start_from_home:true}});
+ change('During GraspNet','');
+ expect(params()).toEqual(initial);
+ click('Undo');
+ expect(screen.getByLabelText('During GraspNet')).toHaveValue(option.value);
+ change('Source','utm_platen');
+ expect(params().mtc).not.toHaveProperty('start_from_home');
+ expect(screen.queryByLabelText('During GraspNet')).toBeNull();
+});
+
 it('keeps UTM as the pickup source when loading a held-home route',()=>{
  const initialTask=structuredClone(task);
  Object.assign(initialTask.root.params,{source:'utm_platen',destination:'table',arm:'left'});

@@ -1,0 +1,250 @@
+{
+  "schema_version": 1,
+  "id": "reset-utm-left",
+  "name": "UTM → HOME → Printer · Left",
+  "description": "Observe and grasp on the UTM with the left arm, carry through HOME, place near the registered left bed center and return HOME.",
+  "root": {
+    "id": "reset-sequence",
+    "type": "Sequence",
+    "label": "UTM → HOME → Printer · Left",
+    "params": {},
+    "children": [
+      {
+        "id": "pick",
+        "type": "MtcTask",
+        "label": "Observe the Lower Platen with the D405",
+        "params": {
+          "mtc_task": {
+            "group": "left_arm",
+            "nodes": [
+              {
+                "id": "current",
+                "type": "CurrentState",
+                "name": "Current Robot State",
+                "params": {}
+              },
+              {
+                "id": "connect",
+                "type": "Connect",
+                "name": "Move to the UTM Observation Pose",
+                "params": {
+                  "solver": "ompl"
+                }
+              },
+              {
+                "id": "camera_ik",
+                "type": "ComputeIK",
+                "name": "Solve Left-Arm IK for the D405 View",
+                "params": {
+                  "group": "left_arm",
+                  "eef": "left_gripper",
+                  "ik_frame": "left_camera_color_optical_frame",
+                  "max_solutions": 4,
+                  "min_solution_distance": 0.1,
+                  "timeout": 1
+                },
+                "children": {
+                  "nodes": [
+                    {
+                      "id": "camera_pose",
+                      "type": "GeneratePose",
+                      "name": "Generate the D405 View of the Lower Platen",
+                      "params": {
+                        "frame": "world",
+                        "xyz_m": [
+                          -0.077127921291,
+                          0.002706242852,
+                          0.34
+                        ],
+                        "quaternion_xyzw": [
+                          0.6526669078029865,
+                          0.6613238500855411,
+                          -0.2503013489936417,
+                          -0.27207702486407753
+                        ],
+                        "monitor": "current"
+                      }
+                    }
+                  ],
+                  "edges": [],
+                  "layout": {
+                    "camera_pose": {
+                      "x": 0,
+                      "y": 0
+                    }
+                  }
+                }
+              }
+            ],
+            "edges": [
+              {
+                "from": "current",
+                "to": "connect"
+              },
+              {
+                "from": "connect",
+                "to": "camera_ik"
+              }
+            ],
+            "layout": {
+              "current": {
+                "x": 0,
+                "y": 0
+              },
+              "connect": {
+                "x": 0,
+                "y": 130
+              },
+              "camera_ik": {
+                "x": 0,
+                "y": 260
+              }
+            }
+          },
+          "operation": "run",
+          "velocity": 1,
+          "acceleration": 1.0
+        },
+        "children": []
+      },
+      {
+        "id": "utm-held-home",
+        "type": "MtcTransfer",
+        "label": "Pick from UTM and return HOME",
+        "params": {
+          "arm": "left",
+          "source": "utm_platen",
+          "destination": "held_home",
+          "operation": "run",
+          "vision_backend": "graspnet",
+          "mtc": {
+            "grasp_profile": "held_home",
+            "strategy": "fallbacks",
+            "branches": [
+              {
+                "id": "held-route",
+                "name": "Carry specimen to HOME",
+                "stages": [
+                  {
+                    "id": "held-pregrasp",
+                    "name": "Move to the Pre-Grasp Pose",
+                    "target": "pregrasp",
+                    "solver": "ompl"
+                  },
+                  {
+                    "id": "held-grasp",
+                    "name": "Move to the Grasp Pose",
+                    "target": "grasp",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "held-close",
+                    "name": "Close the Gripper",
+                    "target": "close",
+                    "solver": "joint"
+                  },
+                  {
+                    "id": "held-attach",
+                    "name": "Attach the Specimen",
+                    "action": "attach"
+                  },
+                  {
+                    "id": "held-lift",
+                    "name": "Lift the Specimen",
+                    "target": "lift",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "held-restore_source_collision",
+                    "name": "Restore Collision Checks for the Lower Platen",
+                    "action": "restore_source_collision"
+                  },
+                  {
+                    "id": "held-exit",
+                    "name": "Retract from the Platen",
+                    "target": "exit",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "held-home",
+                    "name": "Return HOME with the specimen",
+                    "target": "home",
+                    "solver": "ompl"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "children": []
+      },
+      {
+        "id": "place-on-bed",
+        "type": "MtcTransfer",
+        "label": "Place on the left printer bed and return HOME",
+        "params": {
+          "arm": "left",
+          "source": "held",
+          "destination": "printer_left",
+          "operation": "run",
+          "mtc": {
+            "grasp_profile": "held_place",
+            "placement_radius_mm": 30,
+            "strategy": "fallbacks",
+            "branches": [
+              {
+                "id": "bed-route",
+                "name": "Place on the printer bed",
+                "stages": [
+                  {
+                    "id": "bed-carry",
+                    "name": "Carry to the bed",
+                    "target": "carry",
+                    "solver": "ompl"
+                  },
+                  {
+                    "id": "bed-hover",
+                    "name": "Hover above the bed",
+                    "target": "hover",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "bed-place",
+                    "name": "Set down on the bed",
+                    "target": "place",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "bed-open",
+                    "name": "Open the gripper",
+                    "target": "open",
+                    "solver": "joint"
+                  },
+                  {
+                    "id": "bed-detach",
+                    "name": "Detach specimen",
+                    "action": "detach"
+                  },
+                  {
+                    "id": "bed-retreat",
+                    "name": "Withdraw from the bed",
+                    "target": "retreat",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "bed-home",
+                    "name": "Return HOME",
+                    "target": "home",
+                    "solver": "ompl"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "children": []
+      }
+    ]
+  },
+  "layout": {}
+}

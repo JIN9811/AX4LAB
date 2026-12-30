@@ -282,6 +282,17 @@ def test_existing_rollout_is_not_reused_for_a_different_specimen() -> None:
     assert reused is None
 
 
+def test_remote_task_uses_endpoint_instead_of_inherited_checkpoint():
+    state = _state()
+    state.current_experiment_spec.update(rollout_inference_type="remote", rollout_remote_endpoint_id="thor",
+                                         policy_type="smolvla")
+    payload = ManipulationAgent()._lerobot_payload(state, protocol_note="test", strategy="lerobot_policy")
+    assert payload["rollout_remote_endpoint_id"] == "thor"
+    assert payload["rollout_inference_type"] == "remote"
+    assert not (payload["policy_path"] or payload["policy_checkpoint_path"] or payload["policy_repo_id"])
+    assert payload["plc_rollout_stop_enabled"] is True
+
+
 def test_agentic_manipulation_rollout_always_enables_plc_stop() -> None:
     state = _state()
     state.current_experiment_spec["plc_rollout_stop_enabled"] = False

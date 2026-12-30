@@ -37,6 +37,7 @@ from agents.core.orchestrator.agent import OrchestratorAgent
 from agents.registry import AgentRegistry
 from app.controller import ControllerDeps, MainController
 from backends.mock_llm import MockLLMBackend
+from backends.docker_vllm import configured_containers
 from backends.llm_lease import LLMLeaseCoordinator
 from agents.harness.tasks import HarnessCoordinator
 from backends.model_router import ModelRouter
@@ -195,13 +196,16 @@ def _build_backend(
             api_key=str(os.getenv("VLLM_API_KEY", vllm_cfg.get("api_key", "EMPTY"))),
             model_base_urls=dict(vllm_cfg.get("model_base_urls", {})),
             nemoclaw_runtime=NemoClawVLLMRuntime.from_config(vllm_cfg.get("nemoclaw_k8s", {})),
+            docker_targets=configured_containers(os.getenv("AX4LAB_VLLM_DOCKER_CONTAINERS", "")),
         )
         backend._endpoint_routes = _configured_endpoints(cfg, backend_name)
         for record in backend._endpoint_routes.values():
             target = record["management_id"]
             # API-only installations may retain local configuration while its
             # manager is disabled. Only an enabled manager can validate targets.
-            if target and backend._nemoclaw_runtime is not None and target not in backend._nemoclaw_runtime._models:
+            if target in backend.docker_targets:
+                backend.docker_targets[target].check_url(record)
+            elif target and backend._nemoclaw_runtime is not None and target not in backend._nemoclaw_runtime._models:
                 raise ValueError(f"Unknown endpoint management target: {target}")
         return backend
     ollama_cfg = cfg.get("system", {}).get("ollama", cfg.get("ollama", {}))

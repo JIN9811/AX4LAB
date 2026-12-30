@@ -1,6 +1,7 @@
 // Plan for the one-shot pick and transfer worker. Only the worker owns physical execution.
 #include "rebot_bt_console/arm_path.hpp"
 #include "rebot_bt_console/grasp_candidate.hpp"
+#include "rebot_bt_console/table_regrasp.hpp"
 #include "rebot_bt_console/gripper_planner.hpp"
 #include "rebot_bt_console/planning_scene_factory.hpp"
 #include "rebot_bt_console/motion_scene_key.hpp"
@@ -8,6 +9,7 @@
 #include "rebot_bt_console/live_scene_snapshot.hpp"
 #include "rebot_bt_console/idle_memory.hpp"
 #include "rebot_bt_console/curobo_candidates.hpp"
+#include <moveit_msgs/srv/get_cartesian_path.hpp>
 #include <moveit/robot_model_loader/robot_model_loader.hpp>
 #include <moveit/trajectory_processing/time_optimal_trajectory_generation.hpp>
 #include <moveit/task_constructor/task.h>
@@ -127,7 +129,7 @@ private:
   const std::atomic_bool* stop_=nullptr;
   bool queued_=false;
   // A printer approach starts at the observation pose. A weigh transfer
-  // starts in hand, passes scale_front and subsequently carries from HOME.
+  // starts in hand and carries from HOME to the table or directly to the UTM.
   // Forward predictions never replace the authoritative MTC endpoint solve.
   void queuePaths(const planning_scene::PlanningSceneConstPtr& from,
                   const planning_scene::PlanningSceneConstPtr& to,const moveit::core::JointModelGroup* group) {
@@ -174,7 +176,8 @@ private:
     };
     if(choices.front().contains("scale_front")) {
       predict(to->getCurrentState(),choices.front(),"scale_carry");
-      if(named)for(const auto& choice:choices)predict(home,choice,"carry");
+      const auto* first_carry=request.at("mtc").contains("table_regrasp") ? "table_carry" : "carry";
+      if(named)for(const auto& choice:choices)predict(home,choice,first_carry);
     } else {
       for(size_t i=1;i<choices.size();++i)predict(start,choices.at(i),"pregrasp");
     }
@@ -361,8 +364,13 @@ protected:
     } catch (const std::exception& e) {
       result.markAsFailure(e.what());
     }
-    if (slot && !result.isFailure())
-      slot->result=TransferMotionCache::Entry{end->diff(), result.trajectory(), result.cost()};
+    if (slot && !result.isFailure()) {
+      // The planner's shared_ptr deleter can unload with its OMPL plugin
+      // before cache teardown. Own the wrapper here, sharing the immutable
+      // waypoints until a cache hit requests its own writable trajectory.
+      slot->result = TransferMotionCache::Entry{end->diff(),
+          std::make_shared<robot_trajectory::RobotTrajectory>(*result.trajectory(), false), result.cost()};
+    }
     return true;
   }
 
@@ -792,15 +800,21 @@ std::map<std::string, double> closed_fingers(const TransferStages& transfer, con
   return fingers;
 }
 
-const std::map<std::string, std::string> transfer_phases{
+const auto transfer_phases = [] {
+  std::map<std::string, std::string> phases{
     {"pregrasp", "PREGRASP"}, {"grasp", "APPROACH"}, {"lift", "LIFT"}, {"carry", "CARRY"},
     {"hover", "DESCEND"}, {"place", "DESCEND"}, {"retreat", "RETREAT"}, {"home", "HOME"},
     {"close", "CLOSE"}, {"open", "RELEASE"}, {"exit", "EXIT"}, {"observation", "OBSERVATION"},
     {"held_pose", "CARRY"},
     {"scale_front", "SCALE_FRONT"}, {"base_transit", "BASE_TRANSIT"}, {"home_transit", "HOME_TRANSIT"},
+    {"table_home_transit", "TABLE_HOME_TRANSIT"},
     {"scale_carry", "SCALE_CARRY"}, {"scale_hover", "SCALE_HOVER"}, {"scale_place", "SCALE_PLACE"},
     {"scale_open", "SCALE_RELEASE"}, {"scale_retreat", "SCALE_RETREAT"}, {"scale_regrasp", "SCALE_REGRASP"},
     {"scale_close", "SCALE_CLOSE"}, {"scale_lift", "SCALE_LIFT"}};
+  for (const auto& stage : rebot_bt::table_regrasp_steps)
+    if (stage.solver) phases.emplace(stage.name, stage.phase);
+  return phases;
+}();
 
 Json default_transfer_spec() {
   auto move = [](const char* id, const char* name, const char* target, const char* solver) {
@@ -861,22 +875,34 @@ void validate_transfer_spec(const Json& spec) {
           ids.insert(id).second, "ID: " + id);
     valid(valid_stage_name(item["name"].get_ref<const std::string&>()), "name: " + id);
   };
-  valid(spec.is_object() && spec.size() == (spec.contains("grasp_profile") ? 3u : 2u) &&
+  const bool table_regrasp = spec.contains("table_regrasp");
+  valid(spec.is_object() && spec.size() == (spec.contains("grasp_profile") ? 3u : 2u) + table_regrasp &&
         spec.contains("strategy") && spec.contains("branches") &&
         (spec["strategy"] == "fallbacks" || spec["strategy"] == "alternatives"), "strategy");
   const bool specimen_faces = spec.value("grasp_profile", "") == "specimen_faces";
   const bool held_home = spec.value("grasp_profile", "") == "held_home";
+  const bool held_place = spec.value("grasp_profile", "") == "held_place";
   const bool weigh_transfer = spec.value("grasp_profile", "") == "weigh_transfer";
-  valid(!spec.contains("grasp_profile") || specimen_faces || held_home || weigh_transfer, "grasp profile");
+  valid(!spec.contains("grasp_profile") || specimen_faces || held_home || weigh_transfer || held_place, "grasp profile");
+  if (table_regrasp) {
+    valid(weigh_transfer, "table regrasp profile");
+    rebot_bt::validate_table_regrasp(spec.at("table_regrasp"));
+  }
   const auto& branches = spec["branches"];
   valid(branches.is_array() && !branches.empty() && branches.size() <= 4, "branch count");
   for (const auto& branch : branches) {
     validate_stage(branch);
     valid(branch.size() == 3 && branch.contains("stages"), "branch fields");
     const auto& stages = branch["stages"];
-    valid(stages.is_array() && !stages.empty() && stages.size() <= (weigh_transfer ? 24u : 14u), "stage count");
-    for (const auto& stage : stages) {
+    const size_t extra = table_regrasp ? rebot_bt::table_regrasp_steps.size() : 0;
+    valid(stages.is_array() && !stages.empty() && stages.size() <= (weigh_transfer ? 24u + extra : 14u), "stage count");
+    const auto table_begin = table_regrasp ? rebot_bt::validate_table_regrasp_stages(stages) : stages.size();
+    for (size_t i = 0; i < stages.size(); ++i) {
+      const auto& stage = stages[i];
       validate_stage(stage);
+      if (i >= table_begin && i < table_begin + extra) continue;
+      if (table_regrasp && i == table_begin + extra && stage.value("target", "") == "table_home_transit")
+        continue;  // Validated with the optional table exit above.
       if (stage.contains("operation")) {
         valid(weigh_transfer && stage.size() == 4 && stage["operation"] == "read_weight" &&
               stage.contains("timeout_s") && stage["timeout_s"].is_number() &&
@@ -913,18 +939,18 @@ void validate_transfer_spec(const Json& spec) {
           const bool straight_withdrawal = target == "base_transit" && solver == "cartesian";
           valid(solvers.count(target) && (solver == solvers.at(target) || straight_withdrawal),
                 "weigh-transfer target or solver");
-        } else if (target.rfind("scale_", 0) == 0) {
+        } else if (target.rfind("scale_", 0) == 0 || target.rfind("table_", 0) == 0) {
           valid(false, "motion target");
         } else if (target == "close" || target == "open") {
           valid(solver == "joint", "motion solver");
         } else if (target == "exit") {
-          valid(held_home && solver == "cartesian", "motion solver");
+          valid((held_home || held_place) && solver == "cartesian", "motion solver");
         } else if (target == "hover") {
-          valid(specimen_faces && solver == "cartesian", "motion solver");
+          valid((specimen_faces || held_place) && solver == "cartesian", "motion solver");
         } else if (target == "observation") {
           valid(held_home && solver == "ompl", "motion solver");
         } else if (target == "home") {
-          valid((specimen_faces || held_home) && solver == "ompl", "motion solver");
+          valid((specimen_faces || held_home || held_place) && solver == "ompl", "motion solver");
         } else {
           valid(solver == "ompl" || solver == "cartesian" ||
                 (specimen_faces && solver == "seeded_ompl" && (target == "pregrasp" || target == "carry")),
@@ -1013,15 +1039,18 @@ const mtc::Stage* add_transfer_branch(mtc::ContainerBase& branches, const Json& 
     if (spec.contains("action")) {
       auto stage = std::make_unique<mtc::stages::ModifyPlanningScene>(name);
       if (choice) {
-        const auto& action = spec.at("action");
+        const auto& action = spec.at("action").get_ref<const std::string&>();
         const auto tcp = side + "_tcp";
-        if (action == "attach" || action == "scale_attach") {
-          if (action == "scale_attach" && choice->contains("scale_regrasp_pose")) {
-            const auto regrasp = rebot_bt::grasp_pose(choice->at("scale_regrasp_pose"));
+        const std::string support = action.rfind("table_", 0) == 0 || action == "restore_table_collision"
+            ? "table_top" : transfer.source;
+        if (action == "attach" || action == "scale_attach" || action == "table_attach") {
+          if (action == "table_attach" || (action == "scale_attach" && choice->contains("scale_regrasp_pose"))) {
+            const auto regrasp = rebot_bt::grasp_pose(choice->at(
+                action == "table_attach" ? "table_regrasp_pose" : "scale_regrasp_pose"));
             stage->restrictDirection(mtc::PropagatingEitherWay::FORWARD);
             stage->setCallback([regrasp, tcp](const planning_scene::PlanningScenePtr& scene, const mtc::PropertyMap&) {
-              // Reclosing uses the original observed pickup transform. Do not
-              // turn an assumed drop onto the scale into a later UTM Z offset.
+              // Rebuild the attachment at the new grasp, independently of the
+              // settlement offset on the scale or the worktable.
               set_specimen_world_pose(scene, regrasp);
               moveit_msgs::msg::AttachedCollisionObject attach;
               attach.link_name = tcp;
@@ -1032,15 +1061,17 @@ const mtc::Stage* add_transfer_branch(mtc::ContainerBase& branches, const Json& 
           } else {
             stage->attachObject(specimen, tcp);
           }
-          if (action == "scale_attach") stage->allowCollisions(specimen, transfer.source, true);
-        } else if (action == "restore_source_collision" || action == "restore_scale_collision") {
-          stage->allowCollisions(specimen, transfer.source, false);
-        } else if (action == "scale_allow_contact") {
+          if (action != "attach") stage->allowCollisions(specimen, support, true);
+        } else if (action == "restore_source_collision" || action == "restore_scale_collision" ||
+                   action == "restore_table_collision") {
+          stage->allowCollisions(specimen, support, false);
+        } else if (action == "scale_allow_contact" || action == "table_allow_contact") {
           stage->allowCollisions(specimen, specimen_contacts(side), true);
-          stage->allowCollisions(specimen, transfer.source, true);
+          stage->allowCollisions(specimen, support, true);
         } else if (transfer.weigh_transfer) {
           const auto settled = rebot_bt::grasp_pose(choice->at(
-              action == "scale_detach" ? "scale_settled_pose" : "object_settled_pose"));
+              action == "scale_detach" ? "scale_settled_pose" :
+              action == "table_detach" ? "table_settled_pose" : "object_settled_pose"));
           stage->restrictDirection(mtc::PropagatingEitherWay::FORWARD);
           stage->setCallback([settled, tcp, side](const planning_scene::PlanningScenePtr& scene, const mtc::PropertyMap&) {
             const auto* held = scene->getCurrentState().getAttachedBody(specimen);
@@ -1066,6 +1097,8 @@ const mtc::Stage* add_transfer_branch(mtc::ContainerBase& branches, const Json& 
 
     const auto& target = spec.at("target").get_ref<const std::string&>();
     const auto& solver = spec.at("solver");
+    const bool named_home = target == "home" || target == "home_transit" || target == "table_home_transit";
+    const auto* finger_key = target == "table_close" ? "table_closed_finger" : "closed_finger";
     const Json* original_choice=choice;
     Json offset_choice;
     if (choice && spec.contains("offset_m")) {
@@ -1083,10 +1116,10 @@ const mtc::Stage* add_transfer_branch(mtc::ContainerBase& branches, const Json& 
       stage = std::move(move);
       if (choice) {
         stage->setGroup(side + "_gripper");
-        stage->setGoal(target == "close" || target == "scale_close" ? closed_fingers(transfer, choice->at("closed_finger"))
-                                         : transfer.open_fingers);
+        const bool close = target == "close" || target == "scale_close" || target == "table_close";
+        stage->setGoal(close ? closed_fingers(transfer, choice->at(finger_key)) : transfer.open_fingers);
       }
-    } else if (target == "home" || target == "home_transit" || solver == "seeded_ompl") {
+    } else if (named_home || solver == "seeded_ompl") {
       const bool seeded = solver == "seeded_ompl";
       solver_name = seeded ? "PipelinePlanner (ompl/RRTConnect, seeded IK)" : "PipelinePlanner (ompl/RRTConnect)";
       auto move = std::make_unique<CheckedTransferMove>(name, pipeline);
@@ -1095,7 +1128,8 @@ const mtc::Stage* add_transfer_branch(mtc::ContainerBase& branches, const Json& 
       if (choice) {
         move->setGroup(side + "_arm");
         if (seeded) {
-          const bool use_incoming = transfer.weigh_transfer && (target == "scale_carry" || target == "scale_front" || target == "base_transit" || side == "left");
+          const bool use_incoming = transfer.weigh_transfer && (target == "scale_carry" || target == "scale_front" ||
+              target == "base_transit" || target == "table_carry" || target == "table_pregrasp" || side == "left");
           const auto seed = use_incoming && !choice->contains(target + "_seed") ?
               std::map<std::string, double>{} : transfer_seed(*choice, side, target);
           move->setSeededGoal(rebot_bt::grasp_pose(choice->at(target)), side + "_tcp",
@@ -1130,9 +1164,9 @@ const mtc::Stage* add_transfer_branch(mtc::ContainerBase& branches, const Json& 
       // keep all candidates and solve differing attachments or goals normally.
       const auto key = Json{{"stage", spec},
           {"goal", choice->contains(target) ? choice->at(target) :
-              target == "home" || target == "home_transit" ? Json("home") : Json(transfer.open_fingers)},
+              named_home ? Json("home") : Json(transfer.open_fingers)},
           {"seed", choice->value(target + "_seed", Json())},
-          {"closed_finger", choice->at("closed_finger")}}.dump();
+          {"closed_finger", choice->at(finger_key)}}.dump();
       if (auto* checked = dynamic_cast<CheckedTransferMove*>(stage.get()))
         checked->setCache(transfer.motion_cache, &transfer.hits_by_target, key, target);
     }
@@ -1273,6 +1307,26 @@ void write_trajectory(const fs::path& path, const moveit_msgs::msg::RobotTraject
   write_cdr(path, trajectory);
 }
 
+using CartesianQuery = moveit_msgs::srv::GetCartesianPath;
+
+// Keep MoveIt's normal Cartesian solver, start assets and collision checks.
+// The caller already owns the start state. Returning it again would put the
+// four gripper meshes on the Python executor's response path during motion.
+void compact_cartesian(const rclcpp::Client<CartesianQuery>::SharedPtr& client, const fs::path& dir) {
+  using namespace std::chrono_literals;
+  auto request = std::make_shared<CartesianQuery::Request>(
+      read_cdr<CartesianQuery::Request>(dir / "cartesian.cdr"));
+  require(client->wait_for_service(2s), "Cartesian planning service unavailable");
+  auto pending = client->async_send_request(request);
+  if (pending.wait_for(15s) != std::future_status::ready) {
+    client->remove_pending_request(pending);
+    throw std::runtime_error("Cartesian planning service timed out");
+  }
+  auto response = pending.get();
+  response->start_state = moveit_msgs::msg::RobotState{};
+  write_cdr(dir / "cartesian-result.cdr", *response);
+}
+
 void validate_segment(const planning_scene::PlanningScenePtr& scene,
                       const trajectory_msgs::msg::JointTrajectory& path,
                       const std::string& group, double start_tolerance,
@@ -1362,6 +1416,7 @@ void plan(const rclcpp::Node::SharedPtr& node, const PickPlanningContext& contex
   require(side == "right" || side == "left", "Invalid arm");
   const bool observation = phase == "observe";
   const bool home = phase == "home";
+  const bool joint_move = phase == "joint_move";
   const bool held_home = phase == "held_home";
   const bool transfer = phase == "transfer";
   const bool weigh_transfer = phase == "weigh_transfer";
@@ -1379,15 +1434,19 @@ void plan(const rclcpp::Node::SharedPtr& node, const PickPlanningContext& contex
   const bool validate_retreat = phase == "validate_retreat";
   const bool validate_lift = phase == "validate_lift";
   const bool round_trip = observation && request.value("return_home", false);
-  require(home || held_home || observation || phase == "approach" || phase == "lift" || validate_lift ||
+  require(home || joint_move || held_home || observation || phase == "approach" || phase == "lift" || validate_lift ||
           transfer_route || printer_pick || validate_transfer || validate_retreat, "Invalid pick phase");
   require(!transfer || request.value("preview", false), "Transfer planning requires a private preview scene");
   require(!printer_pick || request.value("preview", false), "Printer pick planning requires a private preview scene");
   const bool authored = request.contains("mtc");
   require(!authored || transfer_route || printer_pick, "Invalid MTC transfer phase");
   if (authored) validate_transfer_spec(request["mtc"]);
-  require(weigh_transfer == (authored && request["mtc"].value("grasp_profile", "") == "weigh_transfer"),
+  // Both are native held-object routes. A direct placement uses just the
+  // terminal carry, descent, release, retreat and HOME stages.
+  const bool held_place = authored && request["mtc"].value("grasp_profile", "") == "held_place";
+  require(weigh_transfer == (held_place || (authored && request["mtc"].value("grasp_profile", "") == "weigh_transfer")),
           "Weigh transfer requires its held-specimen phase and profile");
+  const bool table_regrasp = weigh_transfer && request["mtc"].contains("table_regrasp");
   require(!printer_pick || !authored || request["mtc"].value("grasp_profile", "") == "held_home", "Expected held-home profile");
   const auto group = side + "_arm", tcp = side + "_tcp";
   const auto& model = context.model;
@@ -1458,7 +1517,8 @@ void plan(const rclcpp::Node::SharedPtr& node, const PickPlanningContext& contex
   const auto source = explicit_source ? support_id(request.at("source_support"), *scene, table_valid) : std::string{};
   const auto destination = transfer_route ? support_id(request.at("destination_support"), *scene, table_valid) : std::string{};
   const bool transfer_scene = transfer_route || validate_transfer || validate_retreat || held_home;
-  if (table_valid && (source == "table_top" || (!explicit_source && !transfer_scene))) {
+  if (table_regrasp) require(table_valid, "Missing rigid table collision box");
+  if (table_valid && (table_regrasp || source == "table_top" || (!explicit_source && !transfer_scene))) {
     const auto& box = static_cast<const shapes::Box&>(*table->getShapes()[0]);
     const Eigen::Isometry3d local = state.getCollisionBodyTransform(table, 0).inverse();
     collision_detection::DecideContactFn on_top = [local, top = .5 * box.size[2]](collision_detection::Contact& c) {
@@ -1466,7 +1526,8 @@ void plan(const rclcpp::Node::SharedPtr& node, const PickPlanningContext& contex
              std::abs((local.linear() * c.normal).z()) > .999;
     };
     scene->getAllowedCollisionMatrixNonConst().setEntry(specimen, "table_top", on_top);
-  } else if (explicit_source) {
+  }
+  if (explicit_source && source != "table_top") {
     collision_detection::DecideContactFn on_top =
       [z = request.at("source_support").at("z").get<double>()](collision_detection::Contact& c) {
         return std::abs(c.depth) <= epsilon && std::abs(c.pos.z() - z) <= epsilon &&
@@ -1475,7 +1536,12 @@ void plan(const rclcpp::Node::SharedPtr& node, const PickPlanningContext& contex
     scene->getAllowedCollisionMatrixNonConst().setEntry(specimen, source, on_top);
   }
   if (weigh_transfer) {
-    require(source == "cas_scale_pan" && destination == "qm100t_fixed", "Expected scale and UTM supports");
+    if (held_place) {
+      require(source == "qm100t_fixed" && destination == "ax4lab_printer_" + side + "_bed_z",
+              "Expected the platen and the selected arm's registered printer bed");
+    } else {
+      require(source == "cas_scale_pan" && destination == "qm100t_fixed", "Expected scale and UTM supports");
+    }
     collision_detection::DecideContactFn on_top =
       [z = request.at("destination_support").at("z").get<double>()](collision_detection::Contact& c) {
         return std::abs(c.depth) <= epsilon && std::abs(c.pos.z() - z) <= epsilon &&
@@ -1488,7 +1554,7 @@ void plan(const rclcpp::Node::SharedPtr& node, const PickPlanningContext& contex
     require(!scene->getWorld()->hasObject(specimen), "Held specimen also in world");
   if (phase == "lift" || validate_lift || validate_transfer || weigh_transfer || held_home)
     require(payload && payload->getAttachedLinkName() == tcp, "Missing specimen on selected TCP");
-  else if (observation || home) require(!payload, "Scan and empty return require an empty gripper");
+  else if (observation || home || joint_move) require(!payload, "Scan and empty return require an empty gripper");
   else require(!payload && scene->getWorld()->hasObject(specimen), "Missing observed specimen");
   if (validate_transfer) {
     const auto count = request.value("held_segment_count", Json(3));
@@ -1631,6 +1697,9 @@ void plan(const rclcpp::Node::SharedPtr& node, const PickPlanningContext& contex
     Joints incoming;
     state.copyJointGroupPositions(arm, incoming);
     const auto& rows = request.at("candidates");
+    const std::vector<std::string> endpoints = table_regrasp ?
+        std::vector<std::string>{"scale_carry", "table_carry", "table_pregrasp", "carry"} :
+        std::vector<std::string>{"scale_carry", "carry"};
     const auto endpoint = [](const Json& row, const std::string& name) {
       return name + row.at(name).dump() + row.value(name + "_seed", Json()).dump();
     };
@@ -1645,7 +1714,7 @@ void plan(const rclcpp::Node::SharedPtr& node, const PickPlanningContext& contex
       } drain{jobs};
       for (size_t i = first; i < end; ++i) {
         const auto& row = rows.at(i);
-        for (const std::string name : {"scale_carry", "carry"}) {
+        for (const auto& name : endpoints) {
           const auto key = endpoint(row, name);
           if (goals.count(key) || jobs.count(key)) continue;
           std::vector<Joints> seeds{incoming};
@@ -1660,7 +1729,7 @@ void plan(const rclcpp::Node::SharedPtr& node, const PickPlanningContext& contex
       for (size_t i = first; i < end; ++i) {
         auto choice = rows.at(i);
         int missing = 0;
-        for (const std::string name : {"scale_carry", "carry"}) {
+        for (const auto& name : endpoints) {
           const auto key = endpoint(choice, name);
           auto found = goals.find(key);
           if (found == goals.end()) {
@@ -1746,7 +1815,28 @@ void plan(const rclcpp::Node::SharedPtr& node, const PickPlanningContext& contex
     }
     std::map<const mtc::Stage*, int> end_stages;
     std::map<const mtc::Stage*, int> transfer_branches;
-    if (home || held_home) {
+    if (joint_move) {
+      const auto goal = request.at("joint_target").get<std::map<std::string, double>>();
+      const auto velocity = request.at("joint_velocity_scale").get<double>();
+      const auto acceleration = request.at("joint_acceleration_scale").get<double>();
+      const auto& names = model->getJointModelGroup(group)->getVariableNames();
+      require(goal.size() == names.size() && std::all_of(names.begin(), names.end(),
+          [&](const auto& name){ return goal.count(name) && std::isfinite(goal.at(name)); }),
+          "Expected a complete single-arm joint target");
+      require(velocity > 0. && velocity <= 1. && acceleration > 0. && acceleration <= 1.,
+              "Invalid joint planning scaling");
+      auto pipeline = lane.for_request(node, "RRTConnect");
+      pipeline->setMaxVelocityScalingFactor(velocity);
+      pipeline->setMaxAccelerationScalingFactor(acceleration);
+      pipeline->setProperty("num_planning_attempts", 2u);
+      pipeline->setProperty("goal_joint_tolerance", .0001);
+      auto stage = std::make_unique<mtc::stages::MoveTo>("Move to joint target", pipeline);
+      stage->setGroup(group);
+      stage->setGoal(goal);
+      stage->setTimeout(4.);
+      end_stages[stage.get()] = -1;
+      task.add(std::move(stage));
+    } else if (home || held_home) {
       if (home) require(scene->getWorld()->hasObject(specimen), "No placed specimen for home return");
       auto pipeline = lane.for_request(node, held_home ? "RRTConnect" : "");
       pipeline->setMaxVelocityScalingFactor(held_home ? .15 : .1);
@@ -1910,6 +2000,7 @@ void plan(const rclcpp::Node::SharedPtr& node, const PickPlanningContext& contex
       // An authored waypoint is an intermediate point of one timed trajectory,
       // not a second action goal with a stop at its boundary.
       auto continuous = Json::array();
+      const auto* first_carry = table_regrasp ? "table_carry" : "carry";
       for(size_t i=0;(weigh_transfer || printer_pick) && i+1<paths.size();++i) {
         const auto target=arm_stages[i].get<std::string>();
         const auto following=arm_stages[i+1].get<std::string>();
@@ -1919,10 +2010,16 @@ void plan(const rclcpp::Node::SharedPtr& node, const PickPlanningContext& contex
           while(last+1<paths.size() && (arm_stages[last+1]=="observation" || arm_stages[last+1]=="home"))++last;
           if(last+1<paths.size() && arm_stages[last]=="home" && arm_stages[last+1]=="held_pose")++last;
         } else if(weigh_transfer && target=="base_transit" && following=="home_transit" && i+2<paths.size() &&
-           arm_stages[i+2]=="carry")last=i+2;
+           arm_stages[i+2]==first_carry)last=i+2;
         else if(weigh_transfer && ((target=="scale_front" && following=="scale_carry") ||
-                ((target=="base_transit" || target=="home_transit") && following=="carry")))last=i+1;
+                (table_regrasp && target=="table_home_transit" && following=="carry") ||
+                ((target=="base_transit" || target=="home_transit") && following==first_carry)))last=i+1;
         else continue;
+        // The arm-only list omits gripper and external actions. Do not join
+        // neighboring arm paths across such an intervening scene change.
+        if (weigh_transfer && std::adjacent_find(paths.begin()+i, paths.begin()+last+1,
+            [](const auto* a, const auto* b){ return a->end()->scene() != b->start()->scene(); })
+            != paths.begin()+last+1) continue;
         robot_trajectory::RobotTrajectory joined(model,group);
         size_t exit_index=0, home_index=0;
         for(size_t segment=i;segment<=last;++segment) {
@@ -1984,13 +2081,15 @@ void plan(const rclcpp::Node::SharedPtr& node, const PickPlanningContext& contex
       if (stop && stop->load()) throw std::runtime_error("Candidate superseded");
       std::ofstream out(dir / "result.json");
       out.exceptions(std::ios::badbit | std::ios::failbit);
-      out << Json{{"index", winner->second}, {"segments", paths.size()},
+      Json report{{"index", winner->second}, {"segments", paths.size()},
                   {"continuous_segments",continuous}, {"ranking",ranking},
                   {"curobo",monitored ? monitored->metrics() : Json()},
                   {"prefix_cache_hits", transfer_stages.totalHits()},
                   {"motion_cache_hits_by_target", transfer_stages.hits_by_target},
                   {"arm_stages", std::move(arm_stages)},
                   {"mtc_graph", graph->solved(task, *winner->first, solutions, side, winner->second, visible)}};
+      if (table_regrasp) report["table_regrasp"] = request.at("mtc").at("table_regrasp");
+      out << report;
       if (weigh_transfer) {
         moveit_msgs::msg::PlanningScene final_scene;
         task.solutions().front()->end()->scene()->getPlanningSceneMsg(final_scene);
@@ -2049,7 +2148,7 @@ void plan(const rclcpp::Node::SharedPtr& node, const PickPlanningContext& contex
   const auto began=PlanningClock::now();
   std::atomic_bool done{false};
   const auto& stop=parent_done ? *parent_done : done;
-  rebot_bt::CuroboCandidates candidates(choices,side,weigh_transfer,scene,stop);
+  rebot_bt::CuroboCandidates candidates(choices,side,weigh_transfer,scene,stop,table_regrasp);
   std::atomic_size_t continuations{0};
   std::mutex rejected_mutex;
   std::set<std::string> rejected_contacts;
@@ -2169,6 +2268,30 @@ void run_worker(const rclcpp::Node::SharedPtr& node) {
   }), names.end());
   const auto expected = node->get_parameters(names);
   auto changed = std::make_shared<std::atomic_bool>(false);
+  using PublisherId = std::array<uint8_t, RMW_GID_STORAGE_SIZE>;
+  rebot_bt::PickConfigurationCache<PublisherId> configuration_cache;
+  // ROS graph discovery is local. A restarted move_group has a new publisher
+  // even when its node name and service names are identical.
+  auto source_id = [&]() -> std::optional<PublisherId> {
+    std::optional<PublisherId> id;
+    for (const auto& publisher : node->get_publishers_info_by_topic("/parameter_events")) {
+      if (publisher.node_name() != "move_group" || publisher.node_namespace() != "/") continue;
+      if (id) return std::nullopt;
+      id = publisher.endpoint_gid();
+    }
+    return id;
+  };
+  auto verify_configuration = [&]() {
+    if (!configuration->wait_for_service(3s))
+      throw std::runtime_error("Active MoveIt configuration service unavailable");
+    // Retry only the read, before dispatch. Never replay a plan or motion.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+      const auto current = configuration->get_parameters(names);
+      if (current.wait_for(3s) == std::future_status::ready) return current.get() == expected;
+      if (!attempt) RCLCPP_WARN(node->get_logger(), "Retrying initial MoveIt configuration read");
+    }
+    throw std::runtime_error("Active MoveIt configuration read timed out");
+  };
   auto events = node->create_subscription<rcl_interfaces::msg::ParameterEvent>(
     "/parameter_events", rclcpp::ParameterEventsQoS(),
     [changed](const rcl_interfaces::msg::ParameterEvent::ConstSharedPtr event) {
@@ -2179,6 +2302,7 @@ void run_worker(const rclcpp::Node::SharedPtr& node) {
     });
   const PickPlanningContext context(node, true);
   rebot_bt::LiveSceneSnapshot snapshot(node);
+  auto cartesian = node->create_client<CartesianQuery>("/compute_cartesian_path");
   struct MemoryState { std::mutex mutex; rebot_bt::IdleMemory idle; };
   const auto memory=std::make_shared<MemoryState>();
   const auto memory_timer=node->create_wall_timer(1s,[memory,logger=node->get_logger()] {
@@ -2191,18 +2315,14 @@ void run_worker(const rclcpp::Node::SharedPtr& node) {
         result.free_bytes/1048576.,result.milliseconds);
     });
   });
-  worker_reply({{"ok", true}, {"curobo_proposals", true}, {"plan_after_rank", true},
+  worker_reply({{"ok", true}, {"compact_cartesian", true}, {"curobo_proposals", true}, {"plan_after_rank", true},
                 {"candidate_queue",!context.lanes.empty()}, {"connected_route",true}, {"candidate_workers",1+context.lanes.size()}, {"platen_sweeps",true}, {"connected_return",true}, {"paired_return",true}});
   for (std::string line; rclcpp::ok() && std::getline(std::cin, line);) {
     std::lock_guard<std::mutex> memory_lock(memory->mutex);
     memory->idle.activity();
     bool configuration_ready = false;
     try {
-      if (!configuration->wait_for_service(3s))
-        throw std::runtime_error("Active MoveIt configuration service unavailable");
-      const auto current = configuration->get_parameters(names);
-      require(current.wait_for(3s) == std::future_status::ready, "Active MoveIt configuration read timed out");
-      if (*changed || current.get() != expected) {
+      if (!configuration_cache.matches(source_id(), *changed, verify_configuration)) {
         worker_reply({{"ok", false}, {"configuration_ready", false}, {"reload", true},
                       {"error", "Active MoveIt planning configuration changed"}});
         return;
@@ -2212,6 +2332,7 @@ void run_worker(const rclcpp::Node::SharedPtr& node) {
       rebot_bt::dispatch_pick_worker_request(request,
         [&](const fs::path& dir) {
           if (request.value("scene_snapshot", false)) snapshot.write(dir);
+          else if (request.value("compact_cartesian", false)) compact_cartesian(cartesian, dir);
           else plan(node, context, dir);
         });
       worker_reply({{"ok", true}, {"configuration_ready", true}});

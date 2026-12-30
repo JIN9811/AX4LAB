@@ -72,11 +72,28 @@ def fixed_attitude_matches(relative, side):
     return bool(np.allclose((rotation @ np.asarray(relative)[:3,:3])[:,2], [0.,0.,1.], atol=.002, rtol=0))
 
 
+def pan_clearance_offset(scale, right_body):
+    """Optional near-center TCP for the narrow passage beside the right X2D."""
+    if right_body is None:
+        return None
+    # Local -X faces the pan. Use the registered collision mesh extents.
+    rot = right_body[:2, :2]
+    local = rot.T @ (np.array([scale.x, scale.y]) - right_body[:2, 3])
+    gap = -local[0] - .1978
+    if local[1] < -.240 or local[1] > .2305 or gap >= .074:
+        return None
+    # Clear the opened jaw and shorten reach at the back of the pan.
+    # The pan and its circular footprint remain at their measured location.
+    return rot @ [-min(.012, .074 - gap), -min(.008, max(0., local[1] + .120))]
+
+
 def scale_transfer_candidates(relative, reference, dimensions, scale, destination, side,
                               closed_finger, *, placement_yaws=(180,175,185,90,270,0,165,195),
                               placement_heights=(.033,.055,.022), limit=None, preferred_frames=None,
                               fixed_attitudes=False, aligned_placements=False, approach_heights=(.055,),
-                              scale_entry_search=False):
+                              scale_entry_search=False, table_regrasp=None, printer_yaw_rad=None,
+                              open_finger=None, table_tcp_z_correction_m=0., scale_clearance_yaw_deg=None,
+                              right_printer_body=None):
     """Keep the existing held transform; only choose supported placement headings."""
     if side not in ('left', 'right'):
         raise ValueError('A scale continuation belongs to one explicitly selected arm')
@@ -117,11 +134,41 @@ def scale_transfer_candidates(relative, reference, dimensions, scale, destinatio
             angles = [observed]
             if abs(delta) > 1e-6:
                 angles.extend((observed - delta / 2., observed - delta))
+            if scale_clearance_yaw_deg is not None:
+                # The back of the open finger can touch the right printer.
+                # Pivot about the fingertip center, keeping the pan position,
+                # actual grasp, and all original orientation alternatives.
+                tcp = reference[:3,:3] @ relative[:3,:3].T
+                current = math.degrees(math.atan2(tcp[1,0], tcp[0,0]))
+                turn = math.remainder(scale_clearance_yaw_deg - current, 360.)
+                if -15. <= turn < 0. and all(abs(observed+turn-a) > .1 for a in angles):
+                    angles.insert(0, observed + turn)
             scale_intents = [(angle, height) for angle in angles for height in (.033, .055)]
-    for yaw,height in scale_intents:
+    intents = [(yaw, height, (0., 0.)) for yaw, height in scale_intents]
+    offset = pan_clearance_offset(scale, right_printer_body)
+    if offset is not None and scale_entry_search and aligned_placements and not fixed_attitudes:
+        tcp = reference[:3,:3] @ relative[:3,:3].T
+        heading_tcp = math.degrees(math.atan2(tcp[1,0], tcp[0,0]))
+        # The open finger sweeps toward the right printer. Rotate around the
+        # contact without tilting the specimen. Keep every centered option.
+        # Prefer the lateral clearance. If a long grasp offset puts a corner
+        # outside the round pan, reduce the reach adjustment before giving up.
+        additional = []
+        for angle in (-13., -11.):
+            yaw = math.degrees(heading) + math.remainder(angle - heading_tcp, 360.)
+            for candidate in (offset, (0., offset[1]), (0., offset[1] * 2 / 3)):
+                try:
+                    plan_scale_pan(relative, reference, dims, scale, yaw=math.radians(yaw)-heading,
+                                   pre_height=.033, tcp_offset_xy=candidate)
+                except ValueError:
+                    continue
+                additional.extend((yaw, h, candidate) for h in (.033, .055))
+                break
+        intents = additional + intents
+    for yaw, height, tcp_offset in intents:
         try:
             placement = plan_scale_pan(relative, reference, dims, scale,
-                                       yaw=math.radians(yaw)-heading,pre_height=height)
+                                       yaw=math.radians(yaw)-heading, pre_height=height, tcp_offset_xy=tcp_offset)
             # Weigh with open fingers 10 mm above release, then return to the
             # same release TCP. Never descend by the specimen's settlement.
             placement['regrasp'] = placement['final'].copy()
@@ -133,6 +180,11 @@ def scale_transfer_candidates(relative, reference, dimensions, scale, destinatio
             scale_placements.append(placement)
         except ValueError:
             continue
+    if table_regrasp is not None:
+        from table_regrasp import table_transfer_candidates
+        return table_transfer_candidates(relative, reference, dims, scale_placements, destination, side,
+                                         closed_finger, open_finger, table_regrasp, printer_yaw_rad,
+                                         approach_heights, limit, table_tcp_z_correction_m)
     proven = (90, .055 if side == 'left' else .033)
     headings = tuple(dict.fromkeys((math.degrees(heading), *placement_yaws, *range(0,360,15))))
     intents = [proven, *(item for item in product(headings, placement_heights) if item != proven)]

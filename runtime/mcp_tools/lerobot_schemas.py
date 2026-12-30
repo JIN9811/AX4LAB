@@ -404,6 +404,7 @@ class LeRobotSessionRequest(LeRobotBaseRequest):
     rollout_temporal_ensemble: bool = True
     rollout_temporal_ensemble_coeff: float = 0.01
     rollout_inference_type: str = ""
+    rollout_remote_endpoint_id: str = ""
     task_id: str = ""
     skill_id: str = ""
     policy_backend: str = "lerobot_cli"
@@ -416,6 +417,7 @@ class LeRobotSessionRequest(LeRobotBaseRequest):
     resume: bool = False
     push_to_hub: bool = False
     tts_engine: str = ""
+    recording_voice_cues: bool = False
     tts_rate: int | None = None
     tts_voice: str = ""
     episode_index: int = 0

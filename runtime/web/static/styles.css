@@ -337,6 +337,12 @@ h1 {
   font-weight: 700;
 }
 
+.model-chip .model-action-error {
+  color: var(--danger, #bb352a);
+  overflow-wrap: anywhere;
+  margin-top: 4px;
+}
+
 .model-chip strong {
   display: block;
   font-size: 0.88rem;

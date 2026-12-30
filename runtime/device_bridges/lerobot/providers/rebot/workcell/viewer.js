@@ -175,7 +175,9 @@ try{
  if(embedded) await Promise.all(names.map(createModel));
  else for(const name of names) await createModel(name);
  if(modelId&&roots[modelId]){selected=modelId;$('isolate').checked=true;$('subtitle').textContent=entityLabel(layout.entities.find(e=>e.id===modelId));for(const option of $('element').options)option.disabled=option.value!==modelId;}
- if(new URLSearchParams(location.search).get('asset')==='desk'){$('isolate').checked=true;$('subtitle').textContent='Desk · 1600 × 600 × 748mm';}
+ const deskHeight=layout.entities.find(e=>e.id==='desk').top_mm ?? 748;
+ $('desk-height').textContent=deskHeight;
+ if(new URLSearchParams(location.search).get('asset')==='desk'){$('isolate').checked=true;$('subtitle').textContent=`Desk · 1600 × 600 × ${deskHeight} mm`;}
  applyLayout();
  if(embedded) {
    resize();
@@ -192,7 +194,19 @@ $('reset-one').onclick=()=>{const e=entity(),base=initial.entities.find(x=>x.id=
 $('reload').onclick=async()=>{const r=await fetch('/api/layout');if(!r.ok){setStatus('Could not load');return;}const d=await r.json();layout=d.layout;saved=structuredClone(layout);etag=d.etag;unsaved=false;applyLayout();setStatus('Saved layout restored');};
 $('save').onclick=async()=>{const b=$('save');b.disabled=true;setStatus('Saving…');try{const r=await fetch('/api/layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({layout,etag})});const d=await r.json();if(!r.ok)throw Error(d.error);layout=d.layout;saved=structuredClone(layout);etag=d.etag;unsaved=false;applyLayout();setStatus('Saved · '+revisionLabel(layout));showUpdate('SAVED',revisionLabel(layout)+' · Checking scene updates',4500);}catch(e){setStatus(e.message);}finally{b.disabled=false;}};
 $('overlap').onclick=()=>{selected='desk';const e=entity();e.xyz_mm[0]=850;e.rpy_deg=[0,0,-90];applyLayout();changed();};
-$('support').onclick=()=>{const e=entity(),g=roots[selected],p=worldPose(e),bottom=ownBox(selected).min.z;let height=-.565;if(e.parent==='desk')height=new T.Vector3(0,0,.748).applyMatrix4(roots.desk.matrixWorld).z;else if(e.parent==='bench')height=roots.bench.getWorldPosition(new T.Vector3()).z;p[2]+=(height-bottom)*1000;setWorld(e,p);};
+$('support').onclick=()=>{
+ const e=entity(),p=worldPose(e),bottom=ownBox(selected).min.z;
+ const desk=layout.entities.find(x=>x.id==='desk');
+ let height=-.565;
+ if(e.id==='desk')height=initial.entities.find(x=>x.id==='desk').xyz_mm[2]/1000;
+ else if(e.asset==='foamboard'){
+  const edge=new T.Vector3(0,0,((desk.top_mm ?? 748)-18)/1000).applyMatrix4(roots.desk.matrixWorld).z;
+  height=edge-(ownBox(selected).max.z-bottom);
+ }
+ else if(e.parent==='bench')height=roots.bench.getWorldPosition(new T.Vector3()).z;
+ else if(e.parent==='desk')height=new T.Vector3(0,0,((desk.top_mm ?? 748)+(desk.equipment_offset_mm ?? 0))/1000).applyMatrix4(roots.desk.matrixWorld).z;
+ p[2]+=(height-bottom)*1000;setWorld(e,p);
+};
 const ray=new T.Raycaster(),mouse=new T.Vector2();let down,dragState;
 function pointer(e){const b=canvas.getBoundingClientRect();mouse.set((e.clientX-b.left)/b.width*2-1,-(e.clientY-b.top)/b.height*2+1);ray.setFromCamera(mouse,camera);}
 canvas.addEventListener('pointerdown',e=>{if(e.button!==0||!layout)return;down=[e.clientX,e.clientY];if(!$('drag').checked)return;pointer(e);const hit=ray.intersectObjects(visuals.filter(m=>m.visible),false).find(h=>h.object.userData.entity===selected);if(!hit)return;const world=worldPose(entity()),plane=new T.Plane(new T.Vector3(0,0,1),-hit.point.z),start=new T.Vector3();if(ray.ray.intersectPlane(plane,start)){dragState={plane,start,world};controls.enabled=false;canvas.setPointerCapture(e.pointerId);}});

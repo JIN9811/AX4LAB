@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>D555 workcell alignment</title>
+  <title>Workcell alignment</title>
   <link rel="stylesheet" href="/static/styles.css">
   <link rel="stylesheet" href="/static/manipulation_ui.css?v=1">
 <style>
@@ -44,13 +44,13 @@ td[data-result=accepted] { color: var(--ax-ok); background: var(--ax-ok-bg); }
 }
 
 </style>
-  <script type="module" src="/static/workcell-alignment.js?v=20261212-4"></script>
+  <script type="module" src="/static/workcell-alignment.js?v=20261230-1"></script>
 </head>
 <body>
   <main class="page">
     <section class="panel">
       <div class="panel-title-row">
-        <h1>D555 workcell alignment</h1>
+        <h1>Workcell alignment</h1>
         <a class="btn" href="/module-management" target="_top">Manage modules</a>
       </div>
       <p id="revision" class="hint">Loading the saved layout…</p>
@@ -62,8 +62,10 @@ td[data-result=accepted] { color: var(--ax-ok); background: var(--ax-ok-bg); }
           <label><input type="checkbox" value="printer_right" checked> Right printer</label>
         </fieldset>
         <div class="button-row">
-          <button type="submit" class="btn primary" disabled>Measure and apply</button>
+          <button type="submit" class="btn primary" disabled>Measure with D555</button>
+          <button id="paired" type="submit" class="btn" disabled>Align with D555 + D405 · Move arms</button>
         </div>
+        <p class="hint">D555 measures from above. Paired alignment moves each selected printer’s arm to an exterior view, then returns it HOME. The scale uses D555 only.</p>
       </form>
       <p id="error" role="alert" hidden></p>
       <p id="measurement" role="status"></p>

@@ -124,3 +124,39 @@ def test_machine_max_caps_are_accepted_without_accelerating_slower_moves(tmp_pat
     assert 'G1 X11 Y10 E.1 F6000' in text
     assert 'G1 Z0.4 F1200' in text
     assert 'F60000' not in text
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_reviewed_purge_choice_applies_only_to_that_slice(tmp_path, keep):
+    path = tmp_path / "memory/printer_profile.json"
+    save_print_profile({**SETTINGS, "preserve_purge_line": not keep}, path)
+    runner = BambuStudioSlicerRunner(BambuSlicerConfig(), repo_root=tmp_path)
+    runner.run_profile = {"preserve_purge_line": keep}
+    part = tmp_path / "trial.gcode"
+    part.write_text(source_gcode())
+    runner._postprocess_front_test_line_artifact(part)
+    assert ("G130 X100 E12" in part.read_text()) is keep
+    assert load_print_profile(path)["preserve_purge_line"] is not keep
+
+
+@pytest.mark.parametrize('suffix', ['.gcode', '.gcode.3mf'])
+def test_original_purge_line_and_no_secondary_prime(tmp_path, suffix):
+    save_print_profile({**SETTINGS, 'preserve_purge_line': True}, tmp_path/'memory/printer_profile.json')
+    runner = BambuStudioSlicerRunner(BambuSlicerConfig(), repo_root=tmp_path)
+    path = tmp_path / ('part' + suffix)
+    if suffix == '.gcode':
+        path.write_text(source_gcode())
+    else:
+        with zipfile.ZipFile(path,'w') as output:
+            output.writestr('Metadata/plate_1.gcode',source_gcode())
+    result = runner._postprocess_front_test_line_artifact(path)
+    assert not result['removed'] and result['policy'] == 'preserve_purge_line'
+    if suffix == '.gcode':
+        text = path.read_text()
+    else:
+        with zipfile.ZipFile(path) as archive:
+            data = archive.read('Metadata/plate_1.gcode')
+            assert archive.read('Metadata/plate_1.gcode.md5').decode() == hashlib.md5(data).hexdigest()
+            text = data.decode()
+    assert source_gcode().split('; MACHINE_START_GCODE_END')[0] in text
+    assert 'G1 E0.03 F60' not in text and 'G1 Z0.2 F120' in text

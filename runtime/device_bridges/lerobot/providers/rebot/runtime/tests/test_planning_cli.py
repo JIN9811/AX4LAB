@@ -194,6 +194,15 @@ def test_start_owner_passes_conditional_reset_option_to_single_process(monkeypat
     assert '--command' not in commands[0]
 
 
+def test_reset_uses_running_native_owner_before_standalone_can(monkeypatch):
+    from src.rebot_vr_mock.rebot_vr_mock import teleop_reset
+    m=Fake();m.owners=lambda:[]
+    m.one_shot=lambda *args:m.events.append('one-shot')
+    monkeypatch.setattr(teleop_reset,'request_reset',lambda arm:m.events.append(arm) or 'confirmed')
+    m.reset('right')
+    assert m.events==['right']
+
+
 def test_torque_on_without_owner_does_not_use_one_shot():
     m=Fake();m.owners=lambda:[]
     m.one_shot=lambda *args:m.events.append('one-shot')
@@ -434,6 +443,15 @@ def test_torque_on_uses_new_owner_frame_and_resumes_once():
     m.torque(True,'both')
     assert m.events==['torque-on','resume']
 
+@pytest.mark.parametrize('arm',['left','right','both'])
+def test_manual_reset_routes_isolated_fault_to_hold_only(arm):
+    m=Fake()
+    m.state=lambda:dict(pid=123,controller_running=True,timestamp=cli.time.time()+.1,
+                        isolated_reset_side='left' if arm=='both' else arm)
+    m.reset(arm)
+    assert m.events==['reset-hold']
+
+
 @pytest.mark.parametrize('command',['on','off','reset'])
 def test_manual_command_never_uses_ambiguous_owner(command):
     m=Fake();m.owners=lambda:[123,124]
@@ -480,3 +498,58 @@ def test_physical_planning_selects_measured_start_and_ignores_old_hold(monkeypat
 def test_planning_model_reply_tolerates_ros_discovery_warnings(monkeypatch):
     monkeypatch.setattr(cli,'run',lambda args:'[WARN] ROS_LOCALHOST_ONLY is deprecated\n{"valid":true}')
     assert cli.Manager().model_status()['valid']
+
+
+def test_reopen_includes_the_live_hold_across_load_deflection(tmp_path,monkeypatch):
+    monkeypatch.setattr(cli,'ROOT',tmp_path)
+    folder=tmp_path/'.runtime/planning'
+    folder.mkdir(parents=True)
+    (tmp_path/'tools').mkdir()
+    (tmp_path/'tools/physical_planning.launch.py').touch()
+    (folder/'planning.rviz').touch()
+    held=[0.,-.003196,0.,0.,0.,0.]
+    measured=[0.,.00072,0.,0.,0.,0.,.78]
+    m=Fake()
+    m.state=lambda fresh:dict(raw=dict(left=measured,right=measured),enabled=True,
+                              last_submitted_arm_rad=dict(left=held,right=held),released_sides=['right'])
+    m.prepare_snapshot()
+    arms=cli.json.loads((folder/'recovery-hold.json').read_text())['arms']
+    assert arms['left']['arm']['target']==held
+    assert arms['right']['arm']['target']==measured[:6]
+
+
+def test_reopen_after_move_group_exit_keeps_the_owner_and_does_not_arm(monkeypatch):
+    m=Fake()
+    m.container_running=lambda:False
+    m.state=lambda fresh:dict(pid=123,controller_running=True,raw=dict(left=[0.]*7,right=[0.]*7))
+    m.prepare_snapshot=lambda:m.events.append('snapshot')
+    m.explicit_viewer=True
+    m.ensure_search=lambda:m.events.append('services')
+    m.show_viewer=lambda:m.events.append('viewer')
+    monkeypatch.setattr(cli,'run',lambda args:m.events.append(' '.join(args)))
+    cli.Manager.rviz(m)
+    assert m.events==['snapshot','docker start rebot-planning','viewer','services']
+
+
+def test_rviz_still_opens_if_search_is_unavailable():
+    m=Fake()
+    m.explicit_viewer=True
+    def failed():
+        raise RuntimeError('Wrist unavailable')
+    m.ensure_search=failed
+    m.show_viewer=lambda:m.events.append('viewer')
+    cli.Manager.rviz(m)
+    assert m.events==['viewer']
+
+
+@pytest.mark.parametrize("enabled,kind", [(False,cli.FeedbackOnlyStart),(True,RuntimeError)])
+def test_only_fully_disabled_feedback_owner_issues_rejection(enabled,kind,monkeypatch):
+    m=Fake()
+    m.container_running=lambda:False
+    m.state=lambda fresh:dict(pid=123,controller_running=True,enabled=enabled,off_unconfirmed=[],
+                released_sides=['left','right'],tracking={'left':False,'right':False},
+                recovery={'busy':False},feedback_errors={'left':'Gripper encoder turn unresolved'})
+    monkeypatch.setattr(m,'settle_feedback',lambda s:s)
+    with pytest.raises(kind) as exc:m.start()
+    assert type(exc.value) is kind
+    assert m.events==[]

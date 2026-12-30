@@ -68,7 +68,7 @@ def save_settings(bridge, profile_id, value):
             leader = cfg['teleop'].get(side)
             if not isinstance(leader, dict) or not leader.get('port'):
                 raise ValueError(f'teleop.{side}.port is required')
-        if cfg['robot']['left_arm_config']['port'] == cfg['robot']['right_arm_config']['port']:
+        if cfg['robot']['left_arm_config']['port'] == cfg['robot']['right_arm_config']['port'] != 'auto':
             raise ValueError('Left and right CAN interfaces must differ')
     if isinstance(cfg.get('fps', 30), bool) or not 1 <= float(cfg.get('fps', 30)) <= 100:
         raise ValueError('Control FPS must be between 1 and 100')
@@ -119,7 +119,7 @@ def command(bridge, profile_id, workflow, payload):
             'num_episodes': request.num_episodes, 'push_to_hub': request.push_to_hub,
         }
         cfg['resume'] = request.resume
-        cfg['play_sounds'] = False
+        cfg['play_sounds'] = request.recording_voice_cues
     entry = [str(Path(__file__).resolve().parents[2] / 'scripts/rebot_native_runner.py'), workflow]
     return [value['python'], '-u', *entry, *_arguments(cfg)]
 
@@ -136,13 +136,39 @@ def validate(bridge, profile_id, workflow='teleoperate', payload=None):
             'command_preview': cmd, 'validation': 'native_config_parsed', 'actuation_performed': False}
 
 
-def _session(bridge, workflow, payload):
+def profile_session(bridge, workflow, payload):
+    """Resolve an operation only within the requested robot profile."""
     pid = profile_id(bridge, payload)
     sid = str(payload.get('session_id') or '')
     candidates = [s for s in bridge._sessions.values() if s.get('profile_id') == pid and s.get('workflow') == workflow]
     if sid:
         return next((s for s in candidates if s['session_id'] == sid), None)
     return candidates[-1] if candidates else None
+
+
+def native_release(session):
+    """Use the runner's verified disconnect and process exit for the shared workcell contract."""
+    if not (session.get('native_rebot') and session.get('cleanup_verified') is True
+            and session.get('returncode') in (0, 130) and session.get('status') in ('STOPPED', 'COMPLETED')):
+        return {}
+    return {'port_lease': {'schema': 'atr.lerobot.port_lease.v1', 'current_availability': 'available',
+                           'session_id': session['session_id']}}
+
+
+def on_exit(bridge, session_id, callback):
+    """Settle a managed session even if the browser stops polling after Stop."""
+    process = bridge._processes.get(session_id)
+    session = bridge._sessions.get(session_id)
+    if not process or not session or not session.get('native_rebot'):
+        return
+
+    def wait():
+        process.wait()
+        with LOCK:
+            result = response(bridge, session)
+        callback(result)
+
+    threading.Thread(target=wait, name=f'rebot-exit-{session_id}', daemon=True).start()
 
 
 def response(bridge, session, **extra):
@@ -159,13 +185,13 @@ def response(bridge, session, **extra):
             if fd is not None:
                 os.close(fd)
     tail = bridge._tail_file(session.get('log_path', ''))
-    return {**session, 'ok': session['status'] != 'FAILED', 'log_tail': tail,
+    return {**session, **native_release(session), 'ok': session['status'] != 'FAILED', 'log_tail': tail,
             'runtime_phase': session['status'], 'runtime_message': 'Native LeRobot session',
             'events': session.get('step_trace', []), **extra}
 
 
 def status(bridge, workflow, payload):
-    session = _session(bridge, workflow, payload)
+    session = profile_session(bridge, workflow, payload)
     if session is None:
         return {'ok': not bool(payload.get('session_id')), 'status': 'IDLE',
                 'profile_id': payload.get('profile_id') or bridge._selected_profile_id,
@@ -173,15 +199,41 @@ def status(bridge, workflow, payload):
     return response(bridge, session)
 
 
+def _arm_ports(cfg):
+    from .providers.rebot.runtime.src.rebot_vr_mock.rebot_vr_mock.teleop_ports import resolve_teleop_ports
+
+    def ports(role):
+        return {s: str(cfg[role][f'{s}_arm_config']['port']) for s in ('left', 'right')}
+
+    try:
+        return resolve_teleop_ports(ports('teleop'), ports('robot'))
+    except (KeyError, TypeError, RuntimeError) as exc:
+        raise ValueError(f'Cannot resolve paired StarArm ports: {exc}') from exc
+
+
+def arm_connections(settings):
+    """Show the same paired paths as launch, without opening serial or CAN."""
+    if not settings:
+        return {}
+    try:
+        leaders, followers = _arm_ports(settings['config'])
+        return {side: {'leader': leaders[side], 'follower': followers[side],
+                       'leader_present': Path(leaders[side]).exists(),
+                       'follower_present': '/' not in followers[side] and
+                       (Path('/sys/class/net') / followers[side]).exists()}
+                for side in ('left', 'right')}
+    except (ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError):
+        return {'message': 'Port pairing unavailable. Check the USB sockets and CAN adapters.'}
+
+
 def _preflight_resources(bridge, profile_id):
-    cfg = load_settings(bridge, profile_id)['config']
     # No CAN writes or device opens: the native driver performs real connection checks.
     if profile_id == 'rebot_b601_rs':
-        for side in ('left_arm_config', 'right_arm_config'):
-            port = str(cfg['robot'][side]['port'])
+        leaders, followers = _arm_ports(load_settings(bridge, profile_id)['config'])
+        for side, port in followers.items():
             if '/' in port or not Path('/sys/class/net', port).exists():
                 raise ValueError(f'CAN interface is missing: {port}')
-            port = str(cfg['teleop'][side]['port'])
+            port = leaders[side]
             if not Path(port).exists():
                 raise ValueError(f'Leader port is missing: {port}')
     # Avoid starting a second owner beside an externally launched physical session.
@@ -209,6 +261,7 @@ def start(bridge, workflow, payload):
     request = LeRobotSessionRequest.model_validate(payload)
     pid = request.profile_id or bridge._selected_profile_id
     mode = request.runtime_mode or request.mode
+    process = None
     with LOCK:
         try:
             cmd = command(bridge, pid, workflow, payload)
@@ -234,7 +287,11 @@ def start(bridge, workflow, payload):
             handle = log_path.open('w', encoding='utf-8')
             master, slave = pty.openpty() if workflow == 'record' else (None, None)
             try:
-                process = subprocess.Popen(cmd, cwd=str(bridge._runtime_root), env=environment(),
+                env = environment()
+                env['REBOT_NATIVE_MEMORY'] = str(bridge.config.device_memory_path.resolve())
+                if workflow == 'record' and request.recording_voice_cues:
+                    env.update(bridge._tts_env_overrides(request))
+                process = subprocess.Popen(cmd, cwd=str(bridge._runtime_root), env=env,
                                            stdin=slave if slave is not None else subprocess.DEVNULL,
                                            stdout=handle, stderr=subprocess.STDOUT, start_new_session=True)
             except BaseException:
@@ -264,12 +321,13 @@ def start(bridge, workflow, payload):
             return response(bridge, session)
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             return {'ok': False, 'status': 'FAILED', 'profile_id': pid, 'workflow': workflow,
-                    'failure_code': 'REBOT_NATIVE_START_FAILED', 'message': str(exc)}
+                    'failure_code': 'REBOT_NATIVE_START_FAILED', 'message': str(exc),
+                    'not_dispatched': process is None}
 
 
 def stop(bridge, workflow, payload):
     with LOCK:
-        session = _session(bridge, workflow, payload)
+        session = profile_session(bridge, workflow, payload)
         if session is None:
             return {'ok': not bool(payload.get('session_id')), 'status': 'IDLE', 'message': 'No matching native session'}
         process = bridge._processes.get(session['session_id'])
@@ -289,7 +347,7 @@ def control(bridge, payload):
     action = payload.get('action')
     if action == 'stop':
         return stop(bridge, 'record', payload)
-    session = _session(bridge, 'record', payload)
+    session = profile_session(bridge, 'record', payload)
     if not session or not bridge._processes.get(session['session_id']) or bridge._processes[session['session_id']].poll() is not None:
         return {'ok': False, 'message': 'No active native recording session'}
     if action in ('next', 'retry') and bridge._record_log_phase(session) == 'saving':

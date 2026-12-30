@@ -17,6 +17,11 @@ def read_asset(name):
   for p in meta[kind]:
    for k,dt in [('vertices','<f4'),('faces','<u4'),('normals','<f4')]:
     if k in p:d=p[k];p[k]=np.frombuffer(raw,dtype=dt,count=d['count'],offset=d['offset']).reshape(-1,3)
+ if name in ('desk','foamboard'):
+  from src.rebot_vr_mock.rebot_vr_mock.desk_clearance import desk_front_vertices
+  for p in meta['collisions']:
+   if p['name'] in ('tabletop','foamboard_front'):
+    p['vertices']=desk_front_vertices(name,p['vertices'],p['faces'])
  if name in ('left_arm','right_arm'):
   from gripper_export import export_parts
   fingers=export_parts(name.split('_')[0]);meta['parts'].extend(fingers);meta['collisions'].extend(fingers)

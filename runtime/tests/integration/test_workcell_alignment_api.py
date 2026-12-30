@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from device_bridges.lerobot import task_console, workcell_alignment
+from device_bridges.lerobot import manipulation_api, task_console, workcell_alignment
 
 PATH = "/api/lerobot/b601/workcell-alignment"
 
@@ -51,8 +51,26 @@ def alignment(monkeypatch):
         base_url=workcell_alignment.SCENE_URL, transport=httpx.MockTransport(owner)))
     app = FastAPI()
     app.include_router(task_console.router)
+    app.include_router(manipulation_api.router)
     with TestClient(app, base_url="http://127.0.0.1:7861", client=("127.0.0.1", 60000)) as client:
         yield client, responses, requests
+
+
+def test_isaac_lab_export_reads_one_snapshot_from_the_workcell(alignment, monkeypatch):
+    from types import SimpleNamespace
+    client, responses, requests = alignment
+    snapshot = responses["GET", "/api/scene"][1]
+    snapshot["bed_revision"] = 314
+    observed = []
+    def build(value):
+        observed.append(value)
+        return {"stage_path": "workcell-r39-b314.usda"}
+    monkeypatch.setattr(manipulation_api, "_provider", lambda: SimpleNamespace(export_isaac_lab=build))
+    route = "/api/manipulation/workcell/isaac-lab"
+    assert client.post(route, json={}, headers={"origin": "https://example.org"}).status_code == 403
+    assert client.post(route, json={}).json()["stage_path"] == "workcell-r39-b314.usda"
+    assert observed == [snapshot]
+    assert [(r.method, r.url.path) for r in requests] == [("GET", "/api/scene")]
 
 
 def test_review_distinguishes_saved_measurement_and_environment_revisions(alignment):

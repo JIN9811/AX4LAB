@@ -1,6 +1,7 @@
 """Plan a complete GraspNet transfer on a private MoveIt/MTC scene."""
 import copy
 from contextlib import ExitStack, nullcontext
+from retained_target import fresh_target
 from itertools import product, zip_longest
 import json
 import math
@@ -31,11 +32,13 @@ from rebot_vr_mock.gripper_assets import contact_names
 from rebot_vr_mock.gripper_coordinates import model_finger_position, motor_to_finger
 from rebot_vr_mock.gripper_width import open_position
 from rebot_vr_mock.point_place import placement_targets, release_check
+from rebot_vr_mock.planning_execution import DEFAULT_GOAL_TOLERANCE_RAD, reached
 from utm_specimen_faces import recorded_specimen_geometry, specimen_face_candidates
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'console'))
 from rebot_tasks.mtc_spec import (ARM_TARGETS, FACE_ARM_TARGETS, FACE_GRASP_PROFILE,
                                   IDENTIFIER, decode_spec, validate_spec)
+from rebot_tasks.contact import CONTACT_TYPES, decode_contact, match_overlap
 
 SUPPORTS = {
     'table': 'table_top', 'utm_platen': 'qm100t_fixed', 'scale_pan': 'cas_scale_pan',
@@ -72,6 +75,13 @@ def transfer_parameters(parameters):
     if not IDENTIFIER.fullmatch(values['project_id']) or values['revision'] < 1:
         raise ValueError('Invalid project ID or revision')
     source, destination = values['source'], values['destination']
+    if destination in CONTACT_TYPES:
+        kind, params = decode_contact(values.pop('mtc_spec', None))
+        if (kind, params['frame'], params['arm'], params['operation']) != (
+                destination, source, values['side'], values['operation']):
+            raise ValueError('Contact node and task parameters differ')
+        values['contact'] = params
+        return values
     if 'held_goal' in values:
         goal = json.loads(values['held_goal'])
         if ((source, destination) != ('utm_platen', 'held_home') or not isinstance(goal, dict)
@@ -80,13 +90,14 @@ def transfer_parameters(parameters):
             raise ValueError('Expected a complete taught arm goal for UTM pickup')
         values['held_goal'] = goal
     if source == 'held':
-        if (destination != 'utm_platen' or values['side'] not in ('left', 'right')
+        if (values['side'] not in ('left', 'right') or destination not in ('utm_platen', 'printer_' + values['side'])
                 or values['operation'] not in ('plan', 'run') or 'mtc_spec' not in values
                 or not IDENTIFIER.fullmatch(values.get('node_id', ''))):
-            raise ValueError('Held scale continuation requires an explicit arm and UTM destination')
+            raise ValueError('Held continuation requires an explicit arm and a matching destination')
         values['mtc'] = decode_spec(values.pop('mtc_spec'), physical=values['operation'] == 'run')
-        if values['mtc'].get('grasp_profile') != 'weigh_transfer':
-            raise ValueError('Held continuation requires the scale weighing stage profile')
+        expected = 'weigh_transfer' if destination == 'utm_platen' else 'held_place'
+        if values['mtc'].get('grasp_profile') != expected:
+            raise ValueError('Held continuation profile does not match the destination')
         return values
     if destination == 'held_home':
         from grasp_search_surfaces import PRINTERS
@@ -105,6 +116,16 @@ def transfer_parameters(parameters):
             values['mtc'] = decode_spec(wire, physical=values['operation'] == 'run')
             if values['mtc'].get('grasp_profile') != 'held_home':
                 raise ValueError('Expected the held-home stage profile')
+            if values['mtc'].pop('start_from_home', False):
+                if platen:
+                    raise ValueError('Start from HOME requires a printer observation')
+                values['start_from_home'] = True
+            if 'during_grasp' in values['mtc']:
+                linked = values['mtc'].pop('during_grasp')
+                if not isinstance(linked, dict):
+                    raise ValueError('Resolve the contact task before execution')
+                match_overlap(values, linked)
+                values['during_grasp'] = linked
         return values
     if 'run_id' in values or 'vision_backend' in values:
         raise ValueError('run_id and vision_backend are reserved for MtcPrinterPick')
@@ -145,7 +166,9 @@ def register_transfer_service(node, group):
             with node.lock:
                 if node.busy or node.recovery_required or node.point_release_pending:
                     raise RuntimeError('Search is busy or the held specimen requires reconciliation')
-                if args['destination'] == 'held_home' and args['source'] == 'utm_platen':
+                if 'contact' in args:
+                    region, revision, supports = node.region, node.surface_revision, {}
+                elif args['destination'] == 'held_home' and args['source'] == 'utm_platen':
                     region, revision = node.read_search_surface(args['source'])
                     supports = {}
                 elif args['destination'] == 'held_home':
@@ -156,7 +179,9 @@ def register_transfer_service(node, group):
                     region, revision, supports = view.region, view.revision, {}
                 else:
                     available = node.available_surfaces(allow_retained_utm=True)
-                    source_name = 'scale_pan' if args['source'] == 'held' else args['source']
+                    source_name = args['source']
+                    if source_name == 'held':
+                        source_name = 'utm_platen' if args['mtc']['grasp_profile'] == 'held_place' else 'scale_pan'
                     supports = {name: available.get(name) for name in (source_name, args['destination'])}
                     missing = [name for name, value in supports.items() if value is None or value.revision is None]
                     if missing:
@@ -228,6 +253,8 @@ def arm_order(requested, center, frames):
 
 
 def set_phase(node, phase, detail):
+    from skill_markers import mark
+    mark(node, phase)
     node.phase, node.detail = phase, detail
     node.publish()
 
@@ -257,6 +284,23 @@ def utm_grasp_order(candidates):
 def xy_error_deg(transform):
     yaw = math.atan2(transform[1, 0], transform[0, 0])
     return round(math.degrees(abs(math.remainder(yaw, math.pi/2))), 6)
+
+
+def seed_table_candidates(pool, spec, side, start_joints):
+    """Honor the saved solver on the face and D405 fallback paths alike."""
+    from utm_specimen_faces import PREGRASP_IK_SEED, CARRY_IK_SEED
+    from scale_transfer_geometry import LEFT_UTM_CARRY_SEED
+    targets = {stage.get('target') for branch in spec.get('branches', ()) for stage in branch['stages']
+               if stage.get('solver') == 'seeded_ompl'}
+    for target in targets & {'pregrasp', 'carry'}:
+        if target == 'carry':
+            seed = CARRY_IK_SEED if side == 'right' else LEFT_UTM_CARRY_SEED
+        elif side == 'right':
+            seed = PREGRASP_IK_SEED
+        else:
+            seed = tuple(start_joints[f'{side}_joint{i}'] for i in range(1, 7))
+        for candidate in pool:
+            candidate.setdefault(target + '_seed', seed)
 
 
 def transfer_candidates(node, destination, *, grasp_profile=None):
@@ -336,7 +380,8 @@ def transfer_candidates(node, destination, *, grasp_profile=None):
     return stages, plans
 
 
-def confirm_start(node, meta, reference, *, physical, planning_started_at=None):
+def confirm_start(node, meta, reference, *, physical, planning_started_at=None, contact_return=None,
+                  home_return=False):
     if node.stop_event.is_set():
         raise RuntimeError('Transfer canceled')
     _, actual = node.state(physical)
@@ -347,8 +392,25 @@ def confirm_start(node, meta, reference, *, physical, planning_started_at=None):
     checked_at = now if planning_started_at is None else planning_started_at
     if not (meta['time'] <= checked_at <= now and checked_at - meta['time'] <= MAX_CAPTURE_AGE):
         raise RuntimeError('Specimen capture expired; acquire a fresh view')
+    # A sweep or an empty return can deliberately leave the capture pose.
+    # Compare the arm with the solved departure point, keeping the other arm fixed.
+    returned = ()
+    if physical and contact_return is not None:
+        returned = tuple(f'{node.side}_joint{i}' for i in range(1, 7))
+        goal = [contact_return[name] for name in returned]
+        held = fresh_target(node)
+        if not held:
+            raise RuntimeError('Missing retained joint targets after HOME' if home_return
+                               else 'Missing retained joint targets after contact')
+        ok = reached(returned, goal, held[1], actual, DEFAULT_GOAL_TOLERANCE_RAD + 1e-12)
+        node.log('PICK_HOME_RETURN' if home_return else 'CONTACT_RETURN', side=node.side, reached=ok, target_rad=goal,
+                 measured_rad=[actual[k] for k in returned],
+                 capture_rad=[reference[k] for k in returned])
+        if not ok:
+            raise RuntimeError('HOME return missed the planned pickup start' if home_return
+                               else 'Contact return missed the planned pickup start')
     if any(abs(actual[name]-value)>.02 for name, value in reference.items()
-           if '_gripper_joint' not in name):
+           if '_gripper_joint' not in name and name not in returned):
         raise RuntimeError('An arm moved after the planned capture')
     return actual
 
@@ -431,6 +493,9 @@ def observe_transfer_wrist(node, center, lease, scaling, index=0):
 
 
 def run_transfer(node, job):
+    if 'contact' in job:
+        from mtc_contact import run_contact
+        return run_contact(node, job)
     if job['source'] == 'held':
         from mtc_weigh_transfer import run_weigh_transfer
         return run_weigh_transfer(node, job)
@@ -530,6 +595,8 @@ def run_transfer_job(node, job, lease):
                 if not preview:
                     scene.robot_state = node.pick_live_start(scene.robot_state)
                 def solve(pool):
+                    if recorded:
+                        seed_table_candidates(pool, spec, side, start_joints)
                     return plan_segments(node, 'transfer', preview_object=specimen, publish_path=preview,
                         measured_start=start_joints if preview else None, scene_override=scene,
                         supports=(destination,), candidates=pool,
@@ -550,8 +617,21 @@ def run_transfer_job(node, job, lease):
                         for goal in pool:
                             goal['hover'] = _pose(details[goal['index']]['hover'])
                         return pool, details
-                    (winner, paths, report), (choices, placements) = plan_grasp_preferences(
-                        solve, (choices, placements), alternatives)
+                    try:
+                        solved, family = plan_grasp_preferences(solve, (choices, placements), alternatives)
+                    except RuntimeError as error:
+                        if node.stop_event.is_set() or not str(error).startswith('MTC planning failed:'):
+                            raise
+                        from utm_specimen_faces import overhead_table_candidates
+                        opened = motor_to_finger(side, open_position(side))
+                        dims = np.asarray(node.pick_object.primitives[0].dimensions)
+                        family = overhead_table_candidates(node.specimen_world, dims, node.region,
+                                                           destination, opened, side)
+                        if not family[0]:
+                            raise
+                        node.log('MTC_TABLE_OVERHEAD_FALLBACK', side=side, candidates=len(family[0]))
+                        solved = solve(family[0])
+                    (winner, paths, report), (choices, placements) = solved, family
                 else:
                     winner, paths, report = solve(choices)
                 check_support(force=True)

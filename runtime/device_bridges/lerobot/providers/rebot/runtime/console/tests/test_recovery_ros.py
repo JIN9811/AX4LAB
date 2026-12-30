@@ -38,6 +38,18 @@ def load_adapter():
 
 
 class RecoveryROSTests(unittest.TestCase):
+    def test_live_cleanup_preserves_terminal_action_result(self):
+        rt = self.health_runtime()
+        rt.info_time = 100.
+        req = dict(started=20., last_event=101., handle=object(), result_future=Future())
+        self.assertFalse(rt._result_lost(req, 104.4))
+        self.assertFalse(rt._result_lost(req, 113.))
+        self.assertTrue(rt._result_lost(req, 117.))
+        rt.action = SimpleNamespace(server_is_ready=lambda: False)
+        self.assertTrue(rt._result_lost(req, 104.4))
+        req['result_future'].set_result(object())
+        self.assertFalse(rt._result_lost(req, 104.4))
+
     def health_runtime(self, **owner):
         rt=self.rt;rt.requests={};rt.info_time=time.monotonic()
         rt.info={'mode':'planning','busy':False,'ready':False,'plan_ready':True,
@@ -138,6 +150,62 @@ class RecoveryROSTests(unittest.TestCase):
         rt.specimen_reset_client.future.set_result(SimpleNamespace(success=False,message='Stop active motion'))
         with self.assertRaisesRegex(ConnectorUnavailable,'Stop active motion'):rt.reset_specimen()
         self.assertTrue(all(not c.requests for c in rt.recovery_clients.values()))
+
+    def test_idle_feedback_recovery_reconciles_only_the_interrupted_read(self):
+        rt=self.health_runtime(fault='CAN gap', feedback_reset_available=True)
+        rt.mtc_recovery_clients['communication']=Transport()
+        rt._owner_status_message(SimpleNamespace(data=json.dumps(rt._owner_status)))
+        self.assertFalse(rt.idle_feedback_due())
+        rt._gap_retry_at=0.
+        with patch.object(rt,'recover_mtc',side_effect=ConnectorUnavailable('Not ready yet')):
+            with self.assertRaises(ConnectorUnavailable):
+                rt.recover_idle_feedback()
+        self.assertFalse(rt.idle_feedback_due())
+        restored=dict(rt._owner_status, fault='',feedback_reset_available=False,
+                      link_recovery=dict(phase='hold_restored',restored=True,recovered_at=time.time()))
+        rt._owner_status_message(SimpleNamespace(data=json.dumps(restored)))
+        rt._gap_retry_at=0.
+        with patch.object(rt,'recover_mtc') as recover:
+            self.assertTrue(rt.recover_idle_feedback())
+            self.assertFalse(rt.recover_idle_feedback())
+            recover.assert_called_once()
+        rt._owner_status_message(SimpleNamespace(data=json.dumps(dict(restored, fault='motor 2 fault 16'))))
+        self.assertFalse(rt.idle_feedback_due())
+
+    def test_idle_link_does_not_clear_user_hold_or_interrupt_action(self):
+        for updates in ({'tracking':{'right':True}}, {'feedback_errors':{'right':'timeout'}},
+                        {'enabled':False}, {'released_sides':['left']}, {'teaching_rearm':True},
+                        {'feedback_reset_available':False, 'fault':''}):
+            rt=self.health_runtime(**dict({'fault':'gap','feedback_reset_available':True}, **updates))
+            rt.mtc_recovery_clients['communication']=Transport()
+            rt._owner_status_message(SimpleNamespace(data=json.dumps(rt._owner_status)))
+            rt._gap_retry_at=0.
+            with patch.object(rt,'recover_mtc') as recover:
+                self.assertFalse(rt.recover_idle_feedback())
+                recover.assert_not_called()
+
+    def test_feedback_retry_waits_for_owner_before_rearming_without_torque_change(self):
+        rt=self.health_runtime(fault='CAN gap',feedback_reset_available=True)
+        rt.pending_info=None
+        self.assertFalse(rt.health()['execution_recovery']['recoverable'])
+        rt.mtc_recovery_clients['communication']=Transport()
+        self.assertTrue(rt.health()['execution_recovery']['recoverable'])
+        order=[]
+        for key,client in rt.mtc_recovery_clients.items():
+            client.future.set_result(SimpleNamespace(success=True,message='ok'))
+            def fire(req,key=key,client=client):
+                order.append(key)
+                if key=='communication':
+                    status=dict(rt._owner_status, timestamp=time.time()+.001, fault='')
+                    status.pop('feedback_reset_available')
+                    rt._owner_status_message(SimpleNamespace(data=json.dumps(status)))
+                return client.future
+            client.call_async=fire
+        rt.info_client=Transport()
+        rt.info_client.future.set_result(SimpleNamespace(success=True,message='{"ready":true}'))
+        self.assertFalse(rt.recover_mtc()['motion_executed'])
+        self.assertEqual(order,['communication','check','rearm','search','native'])
+        self.assertTrue(rt._owner_status['enabled'])
 
     def test_mtc_recovery_orders_rearm_and_both_reconciliations_without_execution(self):
         rt=self.rt

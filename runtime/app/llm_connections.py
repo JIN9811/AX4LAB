@@ -74,7 +74,7 @@ class LLMConnections:
         self.ctx, self.path, self.busy = context, path, busy
         self._defaults = {name: copy(context.primary_backends[name]) for name in ('openai', 'vllm')}
         self._probing = False
-        self._managing = False
+        self.model_action = None
         self.load_error = ''
         self.migration_notices = []
         self._endpoints = {}
@@ -87,6 +87,10 @@ class LLMConnections:
     @property
     def _manager(self):
         return getattr(self._defaults['vllm'], '_nemoclaw_runtime', None)
+
+    @property
+    def _docker_targets(self):
+        return getattr(self._defaults['vllm'], 'docker_targets', {})
 
     def _legacy_endpoint(self, provider, model, url, *, token=None, management_id=''):
         for key, row in self._endpoints.items():
@@ -124,24 +128,31 @@ class LLMConnections:
             raise RuntimeError('Connection changes require an idle runtime and no active LLM request.')
 
     def is_busy(self):
-        return self._probing or self._managing or bool(self.busy())
+        return self._probing or self.model_action is not None or bool(self.busy())
 
     @asynccontextmanager
-    async def lifecycle(self, operation):
+    async def lifecycle(self, operation, reference=None):
         """Reserve the same inference lease while a server is starting/stopping."""
         self._ensure_idle()
-        self._managing = True
+        self.model_action = {"model": reference, "operation": operation}
         lease = getattr(self.ctx, 'llm_lease', None)
         try:
             async with (lease.acquire(RECONCILIATION_PRIORITY,
                                      f'connection-{operation}', wait=False, exclusive=True) if lease else nullcontext()):
                 yield
         finally:
-            self._managing = False
+            self.model_action = None
 
-    def _validate_record(self, key, raw):
+    def _validate_record(self, key, raw, *, restoring=False):
         row = EndpointRecord.model_validate({**raw, 'id': key}).model_dump()
-        if row['management_id']:
+        if row['management_id'].startswith('docker:'):
+            target = self._docker_targets.get(row['management_id'])
+            if row['provider'] != 'vllm' or (not restoring and target is None):
+                raise ValueError('Choose a configured local vLLM container.')
+            # A missing local target must not discard other saved roles on restart.
+            if target:
+                target.check_url(row)
+        elif row['management_id']:
             retained = self._endpoints.get(key, {})
             configured_but_disabled = self._manager is None and retained.get('management_id') == row['management_id']
             if row['provider'] != 'vllm' or (not configured_but_disabled and
@@ -200,6 +211,7 @@ class LLMConnections:
         for profile in profiles.values():
             profile['base_url'] = self._endpoints.get(profile['orchestrator_endpoint'], {}).get('base_url', '')
         targets = [dict(id=key, label=value.deployment) for key, value in getattr(self._manager, '_models', {}).items()]
+        targets.extend(dict(id=key, label=f'Docker · {target.name}') for key, target in self._docker_targets.items())
         return dict(ok=True, profiles=profiles, endpoints=records, management_targets=targets,
             local_models=self._local_rows(), active_backend=self.ctx.active_backend,
             busy=self.is_busy(), load_error=self.load_error, migration_notices=list(self.migration_notices))
@@ -337,7 +349,7 @@ class LLMConnections:
                 raw = data.get('endpoints')
                 if not isinstance(raw, dict) or len(raw) > 128:
                     raise ValueError('Invalid endpoint registry.')
-                endpoints = {key: self._validate_record(key, value) for key, value in raw.items()}
+                endpoints = {key: self._validate_record(key, value, restoring=True) for key, value in raw.items()}
                 profiles = {name: self.validate(name, value, endpoints=endpoints) for name, value in data['profiles'].items()}
                 if set(profiles) != set(self._defaults):
                     raise ValueError('Missing provider profile.')

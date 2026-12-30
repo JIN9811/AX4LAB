@@ -18,6 +18,7 @@ from grasp_mtc_bridge import _pose
 PICK_POSES = ((30, .024, .020), (42, .024, .024), (36, .024, .021),
               (50, .024, .024), (56, .023, .027))
 FACE_ORDER = (1, 0, 3, 2)
+PRINTER_PREFERRED_BITE_M = .012
 PLATEN_GRASP_HEIGHT_FRACTION = .10
 
 
@@ -61,6 +62,36 @@ def grasp_alignment_cost(target, box):
     level = np.arcsin(np.clip(abs(jaw[2]), 0., 1.))
     face = np.arccos(np.clip(np.max(abs(jaw[:2])), 0., 1.))
     return float(level + .25 * face)
+
+
+def printer_entry_contacts(box, dims, source, opened):
+    """Retain the shallow bite when a turned specimen points the drive at a post."""
+    from printer_clearance import guide_clearances
+
+    inward = np.r_[source.rotation()[:, 1], 0.]
+    directions = {k: box[:3, k % 2] * (1 if k < 2 else -1) for k in FACE_ORDER}
+    face = max(directions, key=lambda k: directions[k] @ inward)
+    normal = box[:3, 2]
+    forward = directions[face]
+    for pitch in (15, 16):
+        angle = radians(pitch)
+        for fraction in (0., .25, .5, .75, 1.):
+            direction = (1.-fraction)*forward + fraction*inward
+            direction /= np.linalg.norm(direction)
+            jaw = np.cross(normal, direction)
+            axis = cos(angle)*direction - sin(angle)*normal
+            contact = np.eye(4)
+            contact[:3, :3] = np.column_stack((axis, jaw, np.cross(axis, jaw)))
+            contact[:3, 3] = box[:3, 3] + direction * (PRINTER_PREFERRED_BITE_M / cos(angle))
+            margin = guide_clearances([contact], source)[0]
+            if fraction == 0. and margin >= 0.:
+                break  # The original face contact is already in the queue.
+            if margin < 0. or .5 * (np.abs(jaw @ box[:3, :3]) @ dims) >= opened - .002:
+                continue
+            pre = contact.copy()
+            pre[:3, 3] -= .04 * axis
+            if source.contains(contact[:3, 3]) and source.approach_clear(contact, pre):
+                yield face, contact
 
 
 def relaxed_level_contacts(box, dims, source, candidates, order, *, bite=.024):
@@ -212,7 +243,7 @@ def specimen_face_choices(box, dims, source, opened, *, candidates, order=None,
         # The same level face can be reachable in the printer but exceed
         # the loaded arm's reach at the far side of the platen. Sample two
         # shallower TCP offsets as well, keeping the jaw line centered.
-        pick_poses = (*pick_poses, (16, .012, .025), (15, .012, .025))
+        pick_poses = (*pick_poses, (16, PRINTER_PREFERRED_BITE_M, .025), (15, PRINTER_PREFERRED_BITE_M, .025))
     platen = getattr(source, 'surface', None) == 'utm_platen'
     if platen:
         # The measured box is anchored to the lower platen. Its top changes
@@ -244,6 +275,12 @@ def specimen_face_choices(box, dims, source, opened, *, candidates, order=None,
             target = contact_pose(contact['target']) @ rotation
             if compatible(target):
                 orientations.append((representatives[contact['face']], target, bool(flipped), None))
+    if getattr(source, 'surface', None) in ('printer_left', 'printer_right'):
+        for face, target in printer_entry_contacts(box, dims, source, opened):
+            for flipped, rotation in enumerate((np.eye(4), half_turn)):
+                tcp = target @ rotation
+                if compatible(tcp):
+                    orientations.append((representatives[face], tcp, bool(flipped), None))
     # A printer opening can exclude exact box-face headings. Relax heading
     # without rolling the jaws or imposing a fixed approach pitch.
     for candidate, contact in relaxed_level_contacts(box, dims, source, candidates, valid):
@@ -257,7 +294,7 @@ def specimen_face_choices(box, dims, source, opened, *, candidates, order=None,
         poses = [entry[1] for entry in orientations]
         results = batch(poses) if batch else map(reachable, poses)
         orientations = [item for item, ok in zip(orientations, results, strict=True) if ok]
-    if platen and side == 'right' and not orientations and platen_points is not None:
+    if platen and not orientations and platen_points is not None and platen_contacts is not None:
         for candidate, pose, half in _level_platen_faces(
                 platen_points, platen_contacts, box, dims, candidates, valid, source, opened, entries):
             for flipped, rotation in enumerate((np.eye(4), half_turn)):

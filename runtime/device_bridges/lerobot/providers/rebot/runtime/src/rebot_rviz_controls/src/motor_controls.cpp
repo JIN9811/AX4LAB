@@ -31,7 +31,7 @@ MotorControls::MotorControls(const rclcpp::Node::SharedPtr& node, QWidget* paren
   torque_off_->setToolTip(tr("Release torque on both arms. The arms can drop without support."));
   reset_ = new QPushButton(tr("Error Reset"), this);
   reset_->setObjectName("motor_error_reset");
-  reset_->setToolTip(tr("Clear motor errors on both arms after the controller verifies torque is off."));
+  reset_->setToolTip(tr("Recover feedback or an isolated joint in HOLD. A released arm can be reset separately."));
   buttons->addWidget(torque_on_);
   buttons->addWidget(torque_off_);
   buttons->addWidget(reset_);
@@ -50,6 +50,7 @@ MotorControls::MotorControls(const rclcpp::Node::SharedPtr& node, QWidget* paren
 
   torque_client_ = node->create_client<SetBool>("/hardware/torque/both");
   reset_client_ = node->create_client<Trigger>("/hardware/reset_errors/both");
+  hold_reset_client_ = node->create_client<Trigger>("/planning/recovery/hold/both");
   rearm_client_ = node->create_client<Trigger>("/planning/rearm");
   operator_rearm_client_ = node->create_client<Trigger>("/planning/operator_rearm");
   subscription_ = node->create_subscription<std_msgs::msg::String>(
@@ -76,6 +77,10 @@ void MotorControls::acceptStatus(const std_msgs::msg::String& message) {
   }
   status_stamp_ = stamp;
   torque_enabled_ = state["enabled"].toBool();
+  feedback_reset_available_ = state["feedback_reset_available"].toBool();
+  const auto isolated = state["isolated_reset_side"].toString();
+  isolated_reset_available_ = isolated == "left" || isolated == "right";
+  partial_reset_available_ = released.size() == 1 && state["single_arm_reset"].toBool();
   arm_released_ = !released.isEmpty();
   holding_ = state["hold_requested"].toBool() || state["vr_mode"].toString() == "HOLD";
   QStringList unknown;
@@ -133,7 +138,8 @@ void MotorControls::refresh() {
   torque_on_->setEnabled(torque_service && fault_.isEmpty() && enable_issue_.isEmpty() &&
     unconfirmed_.isEmpty() && (!torque_enabled_ || arm_released_ || (holding_ && rearmClient())));
   torque_off_->setEnabled(torque_service);
-  reset_->setEnabled(available && !torque_enabled_ && reset_client_->service_is_ready());
+  reset_->setEnabled(available && (isolated_reset_available_ ? hold_reset_client_->service_is_ready() :
+    reset_client_->service_is_ready() && (feedback_reset_available_ || partial_reset_available_ || !torque_enabled_)));
 
   QString state = tr("Motor status unavailable");
   if (fresh) {
@@ -171,8 +177,8 @@ void MotorControls::send(Request action) {
       sendService<SetBool>(torque_client_, request);
     } else {
       const bool resetting = action == Request::Reset;
-      request_message_ = resetting ? tr("Resetting motor errors…") : tr("Torque ON in HOLD. Rearming planning…");
-      const auto client = resetting ? reset_client_ : rearmClient();
+      request_message_ = resetting ? tr("Checking motor feedback…") : tr("Torque ON in HOLD. Rearming planning…");
+      const auto client = resetting ? (isolated_reset_available_ ? hold_reset_client_ : reset_client_) : rearmClient();
       if (client) sendService<Trigger>(client, std::make_shared<Trigger::Request>());
       else finish(false, tr("Planning rearm service unavailable."));
     }

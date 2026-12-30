@@ -46,11 +46,15 @@ def support_update(planes, layout):
     result = height_summary(heights)
     adjusted = copy.deepcopy(layout)
     if result['accepted']:
-        # User-measured desk: 730 mm below top + 18 mm top.
+        # Keep the raw camera plane for relative bed heights. Translate the
+        # observed support once into the robot frame, never add to prior Z.
+        mount_offset = desk.get('equipment_offset_mm', 0.)
+        top = result['height_mm'] - mount_offset
         xyz = desk['xyz_mm'].copy()
-        xyz[2] += result['height_mm'] - (pose[2, 3] * 1000 + 748)
+        xyz[2] += top - (pose[2, 3] * 1000 + desk.get('top_mm', 748.))
         next(e for e in adjusted['entities'] if e['id'] == 'desk')['xyz_mm'] = xyz
-        result.update(xyz_mm=xyz, height_world_mm=result['height_mm'], source='observed_white_desk_plane')
+        result.update(xyz_mm=xyz, height_world_mm=top, equipment_offset_mm=mount_offset,
+                      source='observed_white_desk_plane')
     return result, adjusted
 
 

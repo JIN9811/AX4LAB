@@ -21,7 +21,10 @@ def _policy_binding(profile, task):
     row = profile.get("task_profiles", {}).get(task)
     if not row or not profile.get("profile_id"):
         raise ValueError("Missing reviewed robot or task")
-    return fingerprint([profile["profile_id"], task, {k: row[k] for k in MANIPULATION_IDENTITY if k != "profile_id"}])
+    identity = {k: row[k] for k in MANIPULATION_IDENTITY if k != "profile_id"}
+    if row.get("rollout_remote_endpoint_id"):
+        identity["rollout_remote_endpoint_id"] = row["rollout_remote_endpoint_id"]
+    return fingerprint([profile["profile_id"], task, identity])
 
 
 def _field(key):
@@ -54,6 +57,8 @@ def _record(group, preview, catalog, session):
     keys = preview.patch.keys() | preview.changes.keys()
     if group.key == "printer.autoejection" and projected["post_print_action"] == "auto_eject":
         keys |= {"post_print_action", "ejection_bed_c"}
+    if group.key == "printer.autoejection" and "monitored_park" in keys:
+        keys |= {"post_print_action"}
     record = {
         "owner": group.consumer, "binding": _binding(catalog, group.consumer), "session_id": session,
         "target": preview.before.target, "revision": preview.before.revision,

@@ -36,6 +36,8 @@ struct MotionRequest {
   std::string operation,grasp_strategy="selected";
   std::string transfer_arm,source,destination,task_id,vision_backend;
   std::string mtc_spec,mtc_task_spec,node_id,run_id;
+  // Internal provenance of the immediately preceding taught tray transfer.
+  std::string tray_arm;
   int64_t revision=0;
   bool execute_candidate=false;
   bool require_specimen=false;
@@ -60,7 +62,7 @@ public:
   // Runs in the leaf's worker. stop remains alive until this returns.
   std::string execute(const MotionRequest&,const std::atomic_bool& stop);
   void begin_tree(const PickupViews& views) {
-    detected_runs_.clear(); specimen_work_=false; idle_index_=0;
+    detected_runs_.clear(); pending_tray_arm_.clear(); specimen_work_=false; idle_index_=0;
     pickup_views_=views; fallback_blocked_=false;
   }
   void block_tree_fallback() { fallback_blocked_=true; }
@@ -97,6 +99,7 @@ private:
   void transfer_status(const std_msgs::msg::String&);
   // The server accepts one tree at a time. Its leaves run serially.
   std::map<std::string,std::string> detected_runs_;
+  std::string pending_tray_arm_;
   void dispatch(const Execute::Goal&,const std::atomic_bool& stop);
   void prepare_replay(const Json&,const std::atomic_bool& stop);
   void mark_unresolved(const std::string& reason);
@@ -128,9 +131,9 @@ private:
   mutable std::mutex mutex_,warehouse_mutex_,trajectory_mutex_;
   std::string recovery_detail_;
   std::map<std::string,std::pair<std::string,Json>> trajectory_cache_;
-  std::string owner_health_error() const;
+  std::string owner_health_error(bool* waiting_home=nullptr) const;
   std::string output_health_detail_="No owner status received";
-  bool output_healthy_=false;
+  bool output_healthy_=false, waiting_home_=false;
   bool output_recoverable_=false;
   bool search_reconciled_=false;
   std::chrono::steady_clock::time_point search_received_{};

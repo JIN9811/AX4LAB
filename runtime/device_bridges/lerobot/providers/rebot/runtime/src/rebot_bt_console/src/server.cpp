@@ -1,6 +1,7 @@
 #include "rebot_bt_console/motion.hpp"
 #include "rebot_bt_console/idle_memory.hpp"
 #include "rebot_bt_console/validation.hpp"
+#include "rebot_bt_console/vla_leaf.hpp"
 #include <behaviortree_ros2/tree_execution_server.hpp>
 #include <behaviortree_cpp/action_node.h>
 #include <behaviortree_cpp/decorator_node.h>
@@ -265,6 +266,14 @@ protected:
     const PauseBoundary boundary=[this]{return at_pause_boundary();};
     const TaskNow task_now=[this]{return active_task_time();};
     f.registerNodeType<Wait>("RebotWait",boundary,task_now);
+    f.registerBuilder<VlaLeaf>("VLA",[this,boundary](const std::string& name,const BT::NodeConfig& config){
+      return std::make_unique<VlaLeaf>(name,config,boundary,
+        [this]{std::lock_guard<std::mutex> lock(run_mutex_);return run_id_;},
+        [this](const auto& id,const auto& status,const auto& message){
+          if(status=="FAILURE")report_motion_failure(id,message,{});
+          else publish("vla",id,status,message);
+        },context_->simulation);
+    });
     f.registerNodeType<RepeatFor>("RepeatFor",task_now);
     auto register_motion=[&](const std::string& type,MotionKind kind,MotionLeaf::RunId printer_pick_run={}){
       f.registerBuilder<MotionLeaf>(type,[this,kind,boundary,printer_pick_run](const std::string& name,const BT::NodeConfig& config){
@@ -282,6 +291,8 @@ protected:
     register_motion("GraspDetect",MotionKind::GraspDetect);
     register_motion("GraspCandidate",MotionKind::GraspCandidate);
     register_motion("MtcTransfer",MotionKind::MtcTransfer);
+    register_motion("MoveUntilContact",MotionKind::MtcTransfer);
+    register_motion("ForceControlledMove",MotionKind::MtcTransfer);
     register_motion("MtcPrinterPick",MotionKind::MtcTransfer,[this] {
       std::lock_guard<std::mutex> lock(run_mutex_);
       return run_id_;
@@ -341,6 +352,9 @@ protected:
   }
   std::optional<std::string> onTreeExecutionCompleted(BT::NodeStatus status,bool canceled) override {
     std::lock_guard<std::mutex> lock(run_mutex_);
+    // BT.ROS2 uses the same stop callback for an operator cancel (RUNNING)
+    // and an onLoopAfterTick abort (FAILURE). Preserve the failing node.
+    canceled = canceled && status != BT::NodeStatus::FAILURE;
     std::string message;
     if(context_->unresolved())message="UNKNOWN: native action unresolved; replacement blocked until operator reconciliation";
     else if(context_->recovery_required())message="RECOVERY_REQUIRED: "+context_->recovery_detail();

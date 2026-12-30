@@ -347,3 +347,18 @@ def test_wrist_tilt_crossing_zero_at_center_is_corrected_in_the_same_frame():
     corrected = xyz @ correction[:3,:3].T + correction[:3,3]
     np.testing.assert_allclose(corrected[...,2], 0, atol=1e-6)
     assert observation_support_alignment(corrected, mask, np.eye(4), np.eye(4)) is None
+
+
+def test_bed_reflection_in_near_ring_uses_clean_bed_farther_out():
+    from printer_graspnet import refine_rgb_silhouette
+    from scipy.ndimage import distance_transform_edt
+    yy, xx = np.mgrid[:100, :140]
+    body = (xx >= 60) & (xx < 95) & (yy >= 30) & (yy < 65)
+    tail = (xx >= 40) & (xx < 60) & (yy >= 40) & (yy < 55)
+    selected = body | tail
+    rgb = np.full((*xx.shape, 3), 125, dtype=np.uint8)
+    rgb[distance_transform_edt(~selected) <= 10] = [225, 100, 67]
+    rgb[tail] = 125
+    z = .05 * body + .025 * tail
+    mask = refine_rgb_silhouette(selected, z, np.ones_like(body), rgb)
+    np.testing.assert_array_equal(mask, body)

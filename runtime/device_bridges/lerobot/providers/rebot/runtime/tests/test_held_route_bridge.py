@@ -155,6 +155,51 @@ def test_claim_inflight_cannot_be_released_by_heartbeat():
     HeldRouteBridge.renew_route_lease(n)
 
 
+def test_heartbeat_does_not_overwrite_route_reply():
+    import json
+    from std_msgs.msg import String
+    n=NS(route_lease_token='mine',route_lease_reply={'request_id':'release'},route_lease_ack=0.)
+    for token in ('theirs','mine'):
+        reply=dict(request_id='heartbeat',op='renew',token=token,accepted=True)
+        HeldRouteBridge.on_route_lease_reply(n,String(data=json.dumps(reply)))
+        assert n.route_lease_reply=={'request_id':'release'}
+        assert (n.route_lease_ack>0)==(token=='mine')
+
+
+def test_view_refresh_reclaims_only_own_stale_idle_lease(tmp_path):
+    import json,time
+    from rebot_vr_mock.object_lease import ScanLease
+    from std_msgs.msg import String
+    n=HeldRouteBridge()
+    n.route_lease_token='mine';n.route_lease_file=tmp_path/'lease.json'
+    n.route_lease_rejected=False;n.route_lease_ack=time.monotonic()
+    n.route_cleanup_token=None;n.stop_event=threading.Event()
+    n.goal=None;n.moving=False;n.side='right';n.log=lambda *a,**k:None
+    ops=[];proxy=ScanLease()
+    def send(msg):
+        data=json.loads(msg.data)
+        ops.append(data['op'])
+        r=proxy.request(data['op'],data['token'],time.monotonic(),False)
+        n.on_route_lease_reply(String(data=json.dumps(dict(r,request_id=data['request_id']))))
+    n.route_lease_pub=NS(publish=send)
+    n.assert_scan_empty=lambda:ops.append('empty')
+    n.pick_check=lambda:ops.append('check')
+    n.refresh_view_lease()
+    assert not ops
+    n.route_lease_ack-=6
+    proxy.request('claim','theirs',time.monotonic()-6,False)
+    with pytest.raises(RuntimeError,match='rejected'):n.refresh_view_lease()
+    assert ops==['renew'] and proxy.token=='theirs'
+    proxy.token='mine';ops.clear();n.moving=True
+    with pytest.raises(RuntimeError,match='stationary'):n.refresh_view_lease()
+    assert not ops
+    n.moving=False
+    n.refresh_view_lease()
+    assert ops==['renew','empty','check','release','claim']
+    assert n.route_lease_token==proxy.token and proxy.token!='mine'
+    assert proxy.allows('object-scan:'+proxy.token,time.monotonic())
+
+
 def test_receiver_closure_checks_measured_to_zero_sweep_before_command(monkeypatch):
     import held_route_bridge as mod
     events=[];q={'left_gripper_joint1':.02,'left_gripper_joint2':.03}

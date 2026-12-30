@@ -4,7 +4,7 @@
     "upstream": "https://github.com/huggingface/lerobot.git",
     "commit": "059f344f98de95cbe221819b7d62683f9a4a43c6",
     "patch": "setup/patches/lerobot-active.patch",
-    "patch_sha256": "114b8145b0143d21a684b6c7b0fdf292fe8e2cef5b37967b884d71b6a6117325",
+    "patch_sha256": "df4d3a46451bb56e33ba77cab5fe5bac3a8fc3fd32fbae78ff2f5835d103bc20",
     "version": "0.7.1"
   },
   "runtime": "runtime",

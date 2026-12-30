@@ -3,7 +3,7 @@ import {keepSnapshot} from './pollSnapshot';
 import {api,getExecutionTarget,setExecutionTarget} from './api';
 import {useLocale} from './i18n';
 import {message} from './locale';
-import {createMtcTask,createTask,editTree,findNode,historyReducer,mtcRunRequirements,runBlockReason,uid,unresolved} from './model';
+import {callRevisions,createMtcTask,createTask,editTree,findNode,historyReducer,mtcRunRequirements,runBlockReason,uid,unresolved} from './model';
 const CACHE='rebot-console-draft-v1';
 function initialDraft(t) {
  try {
@@ -35,29 +35,42 @@ export default function useConsole() {
  const activeRunRef=useRef(null); const runUpdate=useRef(0);
  const [tasksAvailable,setTasksAvailable]=useState(null);
  const [tasks,setTasks]=useState([]); const [catalog,setCatalog]=useState([]);
+ const [projects,setProjects]=useState(null);
+ const [draftProject,setDraftProject]=useState(initial.draftProject??'');
+ const syncProjects=useCallback(next=>{
+  if(next)setProjects(previous=>!previous||next.revision>previous.revision?next:previous);
+ },[]);
+ const projectId=revision===null?draftProject:projects?.assignments[task.id]??'';
+ const editProjects=async changes=>{
+  const next=await api.editProjects({...changes,revision:projects.revision});
+  syncProjects(next);
+  return next;
+ };
  const [states,setStates]=useState({states:[],available:false,message:'저장 자세를 불러오는 중…'});
  const [trajectories,setTrajectories]=useState({trajectories:[],available:false,message:'기록 목록을 불러오는 중…'});
  const [validation,setValidation]=useState(null); const [busy,setBusy]=useState(false); const busyRef=useRef(false);
  const [notice,setNotice]=useState(null); const [localEvents,setLocalEvents]=useState([]);
  const serial=useMemo(()=>JSON.stringify(task),[task]); const dirty=serial!==saved;
  const validated=validation?.serial===serial?validation.valid:revision!==null&&!dirty;
- const mtcRun=useMemo(()=>mtcRunRequirements(task.root),[task.root]);
+ const mtcRun=useMemo(()=>mtcRunRequirements(task.root,tasks),[task.root,tasks]);
  const updateRun=useCallback(run=>{activeRunRef.current=run;setActiveRun(keepSnapshot(run));if(run)setLastRun(keepSnapshot(run));},[]);
  const log=useCallback((message,status='IDLE')=>{setLocalEvents(entries=>[{seq:uid('event'),time:new Date().toISOString(),message,status},...entries].slice(0,100));},[]);
  const fail=useCallback(error=>{setNotice({kind:'error',message:error.message,conflict:error.status===409});log(error.message,'FAILURE');},[log]);
  const rememberTask=data=>setTasks(previous=>{
   const item={id:data.task.id,name:data.task.name,description:data.task.description,revision:data.revision,updated_at:data.updated_at,archived_at:data.archived_at??null};
-  return previous.some(entry=>entry.id===item.id)?previous.map(entry=>entry.id===item.id?item:entry):[...previous,item];
+  return previous.some(entry=>entry.id===item.id)?previous.map(entry=>entry.id!==item.id?entry:
+   entry.revision===item.revision?{...entry,...item}:item):[...previous,item];
  });
- useEffect(()=>{try {localStorage.setItem(CACHE,JSON.stringify({task,revision,saved,archivedAt}));}catch{/* Browser storage may be disabled. */}},[task,revision,saved,archivedAt]);
+ useEffect(()=>{try {localStorage.setItem(CACHE,JSON.stringify({task,revision,saved,archivedAt,draftProject}));}catch{/* Browser storage may be disabled. */}},[task,revision,saved,archivedAt,draftProject]);
  useEffect(()=>{
   let stopped=false,timer; let nextResources=0; let lastConnected=false;
   async function poll() {
    const runVersion=runUpdate.current, backendVersion=backendUpdate.current;
    try {
     const data=await api.status(); if(stopped)return;
-    setTargets(keepSnapshot(data.targets||null));
-    if(backendVersion===backendUpdate.current){setBackend(keepSnapshot(data.backend));if(data.backend.ready)setRecoveryError(null);}
+    if(backendVersion===backendUpdate.current){
+     setTargets(keepSnapshot(data.targets||null));setBackend(keepSnapshot(data.backend));if(data.backend.ready)setRecoveryError(null);
+    }
     if(runVersion===runUpdate.current)updateRun(data.active_run);
     if(Date.now()>nextResources || data.backend.connected!==lastConnected) {
      nextResources=Date.now()+2000; lastConnected=data.backend.connected;
@@ -70,6 +83,7 @@ export default function useConsole() {
      setTasksAvailable(results[2].status==='fulfilled');
      if(results[2].status==='fulfilled'){
       setTasks(keepSnapshot(results[2].value.tasks));
+      syncProjects(results[2].value.projects);
       const current=results[2].value.tasks.find(item=>item.id===taskRef.current.id);
       if(current&&!busyRef.current){archivedRef.current=current.archived_at??null;setArchivedAt(archivedRef.current);}
      }
@@ -86,7 +100,7 @@ export default function useConsole() {
    if(!stopped) timer=setTimeout(poll,unresolved(activeRunRef.current)?500:2000);
   }
   poll(); return ()=>{stopped=true;clearTimeout(timer);};
- },[updateRun,target]);
+ },[updateRun,target,syncProjects]);
  const perform=async(fn)=>{
   if(busyRef.current)return; busyRef.current=true;setBusy(true);setNotice(null);
   try{return await fn();}catch(error){fail(error);return null;}finally{busyRef.current=false;setBusy(false);}
@@ -115,6 +129,19 @@ export default function useConsole() {
    setReconnectError(error.message);log(error.message,'FAILURE');
   } finally {setReconnecting(false);}
  });
+ const resetSpecimen=()=>perform(async()=>{
+  if(!backend.connected||backend.mode!=='planning'||unresolved(activeRunRef.current))return;
+  const selected=targetRef.current;
+  const result=await api.resetSpecimen(selected);
+  if(!result?.cleared)throw new Error(result?.message||'Specimen reset was not confirmed.');
+  backendUpdate.current++;
+  setBackend(current=>({...current,attachment:null}));
+  setTargets(current=>current?.[selected]?{...current,[selected]:{...current[selected],
+   backend:{...current[selected].backend,attachment:null}}}:current);
+  const message='Task specimen cleared. No robot motion.';
+  log(message,'SUCCESS');setNotice({kind:'success',message});
+  return result;
+ });
  const recover=()=>perform(async()=>{
   if(!backend.recovery_supported||!backend.connected||unresolved(activeRunRef.current)||
      backend.execution_recovery&&backend.execution_recovery.recoverable!==true)return;
@@ -130,13 +157,17 @@ export default function useConsole() {
   if(busyRef.current||archivedRef.current)return;
   try {editTree(taskRef.current,operation);dispatch({type:'edit',operation});return true;}catch(error){fail(error);return false;}
  },[fail]);
- const reset=(next,rev=null,snapshot=null,archivedAt=null)=>{taskRef.current=next;revisionRef.current=rev;archivedRef.current=archivedAt;dispatch({type:'reset',task:next});setRevision(rev);setSaved(snapshot);setArchivedAt(archivedAt);setSelected(next.root?.id??null);setValidation(null);setNotice(null);};
+ const reset=(next,rev=null,snapshot=null,archivedAt=null,folder='')=>{taskRef.current=next;revisionRef.current=rev;archivedRef.current=archivedAt;dispatch({type:'reset',task:next});setRevision(rev);setSaved(snapshot);setArchivedAt(archivedAt);setDraftProject(folder);setSelected(next.root?.id??null);setValidation(null);setNotice(null);};
  const openEnvelope=data=>{reset(data.task,data.revision,JSON.stringify(data.task),data.archived_at??null);rememberTask(data);return data;};
  const load=(id,{force=false}={})=>id===taskRef.current.id&&!force?Promise.resolve(null):perform(async()=>openEnvelope(await api.task(id)));
  const save=()=>perform(async()=>{
   if(archivedRef.current)throw new Error('보관된 작업은 복원한 뒤 편집하거나 실행하세요.');
   if(!taskRef.current.root)throw new Error('저장·검증·실행 전에 시작 노드를 추가하세요.');
-  const snapshot=taskRef.current; const data=await api.save(snapshot,revisionRef.current);revisionRef.current=data.revision;setRevision(data.revision);setSaved(JSON.stringify(data.task));rememberTask(data);
+  const snapshot=taskRef.current;
+  const folder=revisionRef.current===null&&draftProject&&projects?.folders.some(p=>p.id===draftProject);
+  const data=folder?await api.save(snapshot,null,draftProject):await api.save(snapshot,revisionRef.current);
+  syncProjects(data.projects);setDraftProject('');
+  revisionRef.current=data.revision;setRevision(data.revision);setSaved(JSON.stringify(data.task));rememberTask(data);
   if(JSON.stringify(taskRef.current)===JSON.stringify(snapshot))dispatch({type:'reset',task:data.task});
   setNotice({kind:'success',message:message('저장되었습니다 · 리비전 {revision}',{revision:data.revision})});log(message('“{name}” 저장 · 리비전 {revision}',{name:displayLabel(data.task.name),revision:data.revision}));return data;
  });
@@ -173,6 +204,8 @@ export default function useConsole() {
     throw new Error('Task or attachment changed. No motion requested.');
    args.push('physical',emptyPick);
   }else if(targets)args.push(targetRef.current);
+  const linked=callRevisions(task.root,tasks);
+  if(linked)args[5]=linked;
   const result=await requestRunChange(()=>api.start(...args));log(message('실행 요청 · {id}',{id:result.id}));return result;
  });
  const changePause=(expected,request)=>perform(async()=>{
@@ -188,7 +221,7 @@ export default function useConsole() {
   const result=await requestRunChange(()=>api.cancel(current.id));
   log('취소 요청을 전송했습니다. 실행기의 최종 응답을 기다립니다.');return result;
  });
- const duplicate=name=>{if(busyRef.current)return;const next=structuredClone(taskRef.current);next.id=uid('task');next.name=name.trim()||t('{name} 복사본',{name:displayLabel(next.name)});reset(next);return next;};
+ const duplicate=(name,folder=projectId)=>{if(busyRef.current)return;const next=structuredClone(taskRef.current);next.id=uid('task');next.name=name.trim()||t('{name} 복사본',{name:displayLabel(next.name)});reset(next,null,null,null,folder);return next;};
  const archive=()=>perform(async()=>{if(revisionRef.current===null||archivedRef.current)return null;const data=openEnvelope(await api.archive(taskRef.current.id,revisionRef.current));log('작업을 보관했습니다.');return data;});
  const restore=()=>perform(async()=>{if(!archivedRef.current)return null;const data=openEnvelope(await api.restore(taskRef.current.id,revisionRef.current));log('작업을 복원했습니다.');return data;});
  const remove=()=>perform(async()=>{
@@ -203,8 +236,9 @@ export default function useConsole() {
  const changeHistory=type=>{if(!busyRef.current&&!archivedRef.current)dispatch({type});};
  return {serial,target,targets,chooseTarget,reconnectTarget,task,history,revision,remoteRevision,dirty,archived,archivedAt,selected:selectedNode?.id??null,selectedNode,backend,activeRun,lastRun,runs,tasks,tasksAvailable,catalog,states,trajectories,validation,validated,...mtcRun,busy,notice,localEvents,
   edit,select:setSelected,load,save,validate,exportXml,run,pause,resume,cancel,duplicate,archive,restore,remove,importTask,
-  reconnect,reconnecting,reconnectError,recover,recovering,recoveryError,
-  newTask:(name,mtcPreset)=>{if(!busyRef.current)reset(mtcPreset?createMtcTask(name,t('MTC 작업'),mtcPreset,t):createTask(name,t('작업 흐름')));},undo:()=>changeHistory('undo'),redo:()=>changeHistory('redo'),clearNotice:()=>setNotice(null),notify:setNotice,
+  projects,projectId,editProjects,
+  reconnect,reconnecting,reconnectError,recover,recovering,recoveryError,resetSpecimen,
+  newTask:(name,mtcPreset,folder='')=>{if(!busyRef.current)reset(mtcPreset?createMtcTask(name,t('MTC 작업'),mtcPreset,t):createTask(name,t('작업 흐름')),null,null,null,folder);},undo:()=>changeHistory('undo'),redo:()=>changeHistory('redo'),clearNotice:()=>setNotice(null),notify:setNotice,
   inspectRun:async id=>{try{const result=await api.run(id);setLastRun(result);return result;}catch(error){fail(error);}},
  };
 }

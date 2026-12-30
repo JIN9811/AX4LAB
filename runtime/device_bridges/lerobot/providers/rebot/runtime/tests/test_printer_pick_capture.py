@@ -11,6 +11,42 @@ import mtc_printer_pick as pickup
 
 
 @pytest.mark.parametrize('side', ['left', 'right'])
+@pytest.mark.parametrize('physical', [False, True])
+def test_planner_sees_home_endpoint_while_empty_arm_is_returning(monkeypatch, side, physical):
+    from concurrent.futures import ThreadPoolExecutor
+    from moveit_msgs.msg import RobotState, RobotTrajectory
+    from trajectory_msgs.msg import JointTrajectoryPoint
+    other = 'left' if side == 'right' else 'right'
+    view_state = RobotState()
+    view_state.joint_state.name = [side+'_joint1', other+'_joint1']
+    view_state.joint_state.position = [.8, .3]
+    path = RobotTrajectory()
+    path.joint_trajectory.joint_names = [side+'_joint1']
+    path.joint_trajectory.points = [JointTrajectoryPoint(positions=[.00004])]
+    source = NS(robot_state=view_state)
+    node = NS(route_scene=lambda: source, pick_live_start=lambda state: state,
+              assert_scan_empty=lambda: None, pick_check=lambda: None, log=lambda *a, **kw: None, side=side)
+    moving, release = threading.Event(), threading.Event()
+    def move(current, trajectory):
+        assert current is node and trajectory is path
+        moving.set()
+        assert release.wait(2.)
+    monkeypatch.setattr(pickup, 'move_with_lease', move)
+    departure = pickup.HomeDeparture()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        snapshot, motion = departure.start(pool, node, NS(require_current_surface=lambda: None),
+                                           NS(home_path=path), physical, None, None)
+        future = snapshot.result(timeout=2.)
+        assert list(future.robot_state.joint_state.position) == [.00004, .3]
+        assert list(source.robot_state.joint_state.position) == [.8, .3]
+        if physical:
+            assert moving.wait(1.) and not motion.done()
+        release.set()
+        motion.result(timeout=2.)
+    assert departure.sent is physical and departure.reached is physical
+
+
+@pytest.mark.parametrize('side', ['left', 'right'])
 @pytest.mark.parametrize('backend', ['graspnet', 'yolo_foundationpose'])
 @pytest.mark.parametrize('physical', [True, False])
 @pytest.mark.parametrize('authored', [False, True])

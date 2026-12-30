@@ -123,3 +123,28 @@ def test_planning_measured_restart_no_saved_target_and_no_automatic_output(node,
     assert n.link.state['phase']=='measured_ready'
     assert not n.fault and n.hold_requested and not n.resume_targets
     no_output(n)
+
+
+@pytest.mark.parametrize("read_only", [True, False])
+def test_new_reader_after_usb_removal_during_idle_timeout(node, tmp_path, read_only):
+    from test_link_recovery import UNBOUND
+    from rebot_vr_mock.link_recovery import retained_feedback_gap
+
+    def change(old):
+        error = UNBOUND if read_only else UNBOUND.replace('robstride_get_param_f32_host_id', 'send_mit')
+        old['side_errors']['left'] = error
+        old['first_fault_timing']['left']['subsequent'] = [
+            dict(error=POSITION_TIMEOUT), dict(error=error, read_failures=[dict(error=error)])]
+        assert not retained_feedback_gap(old['fault'], old['first_fault_timing'], old['side_errors'])
+
+    n = restart(node, tmp_path, change=change)
+    n.args.measured_start = True
+    n.status_readers['left'].mode = 2
+    sample(n)
+    assert n.fault
+    sample(n)
+    if read_only:
+        assert not n.fault and n.link.state['phase'] == 'measured_ready'
+    else:
+        assert n.fault and not n.link.reader_restart
+    no_output(n)

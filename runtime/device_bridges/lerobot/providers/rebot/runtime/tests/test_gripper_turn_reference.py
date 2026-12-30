@@ -9,6 +9,34 @@ from test_no_bulk_release import node
 from rebot_vr_mock.hardware_observation import PositionReader
 
 
+@pytest.mark.parametrize('side,high', [('left',False), ('left',True), ('right',False), ('right',True)])
+def test_idle_settling_keeps_same_native_turn_in_planning_and_teleop(side,high,monkeypatch,tmp_path):
+    from rebot_vr_mock.teleop_gripper import TeleopGripper
+    from rebot_vr_mock.gripper_turn_reference import save_turn_samples
+    sink=sink_module()
+    zero,span=profile=sink.travel_profile(side)
+    # Teleop exit -> planning startup, 2026-12-29. Both 44.77 and 404.77
+    # degrees fit the left encoder phase. The signed encoder moved only 4.04.
+    native=-6.379637718200684 if side=='left' else zero+.22-math.tau
+    current=native+(-6.3091864585876465+6.379637718200684)
+    opening=native-zero+(2 if high else 1)*math.tau
+    expected=opening+(current-native)
+    path=tmp_path/'hardware-sink-status.json'
+    save_turn_samples(path,sink.SERIALS,{side:dict(native_rad=native,opening_rad=opening,
+        zero_native_rad=zero,open_travel_rad=span)})
+    monkeypatch.setattr(PositionReader,'__init__',lambda self,channel:None)
+    monkeypatch.setattr(PositionReader,'read',lambda self:[0.]*6+[current])
+    reader=sink.Reader('unused',zero,side,sink.read_turn_anchors(path)[side])
+    assert reader.read()[6]==pytest.approx(expected)
+    assert reader.native_gripper_position==current
+    teleop=TeleopGripper(side,profile,path)
+    teleop.reset()
+    assert teleop.opening(current)==pytest.approx(expected)
+    teleop.reset()
+    with pytest.raises(ValueError,match='turn unresolved'):
+        teleop.opening(current+math.tau)
+
+
 def test_confirmed_open_sample_survives_old_status_and_failed_restart(tmp_path, monkeypatch):
     sink = sink_module()
     from rebot_vr_mock.gripper_turn_reference import save_turn_reference

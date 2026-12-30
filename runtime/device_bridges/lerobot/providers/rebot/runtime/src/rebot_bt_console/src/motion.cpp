@@ -1,5 +1,6 @@
 #include "rebot_bt_console/motion.hpp"
 #include "rebot_bt_console/preplan_scene.hpp"
+#include "rebot_bt_console/tray_release.hpp"
 #include "rebot_bt_console/owner_health.hpp"
 #include "rebot_bt_console/native_guard.hpp"
 #include "rebot_bt_console/gripper_planner.hpp"
@@ -129,15 +130,16 @@ MotionContext::MotionContext(rclcpp::Node::SharedPtr node,bool sim):simulation(s
   transfer_client_=node_->create_client<TransferService>("/grasp_search/mtc_transfer",rclcpp::ServicesQoS(),callbacks_);
   transfer_cancel_=node_->create_client<TransferService>("/grasp_search/mtc_transfer/cancel",rclcpp::ServicesQoS(),callbacks_);
   output_sub_=node_->create_subscription<std_msgs::msg::String>("/hardware/output_status",10,[this](std_msgs::msg::String::ConstSharedPtr msg){
-    bool okay=false,recoverable=false;
+    bool okay=false,recoverable=false,waiting=false;
     std::string detail="invalid owner status";
     try {
       const auto o=nlohmann::json::parse(msg->data);
       okay=owner_healthy(o);
       detail=owner_health_detail(o);
       recoverable=owner_recoverable(o);
+      waiting=!okay && waiting_at_home(o);
     }catch(const std::exception&){}
-    std::lock_guard<std::mutex> lock(mutex_);output_healthy_=okay;output_health_detail_=detail;output_recoverable_=recoverable;output_received_=std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(mutex_);output_healthy_=okay;waiting_home_=waiting;output_health_detail_=detail;output_recoverable_=recoverable;output_received_=std::chrono::steady_clock::now();
   },options);
   targets_sub_=node_->create_subscription<sensor_msgs::msg::JointState>("/hardware/accepted_targets",10,[this](sensor_msgs::msg::JointState::ConstSharedPtr msg){
     std::lock_guard<std::mutex> lock(mutex_);targets_=*msg;targets_received_=std::chrono::steady_clock::now();
@@ -148,11 +150,12 @@ MotionContext::MotionContext(rclcpp::Node::SharedPtr node,bool sim):simulation(s
 bool MotionContext::healthy() const {
   return owner_health_error().empty();
 }
-std::string MotionContext::owner_health_error() const {
+std::string MotionContext::owner_health_error(bool* waiting_home) const {
   std::lock_guard<std::mutex> lock(mutex_);const auto now=std::chrono::steady_clock::now();
   const auto output_age=std::chrono::duration_cast<std::chrono::milliseconds>(now-output_received_).count();
   const auto targets_age=std::chrono::duration_cast<std::chrono::milliseconds>(now-targets_received_).count();
   if(output_age>=1000)return "owner status stale ("+std::to_string(output_age)+" ms)";
+  if(waiting_home)*waiting_home=waiting_home_ && targets_age<1000;
   if(!output_healthy_)return output_health_detail_;
   if(targets_age>=1000)return "accepted targets stale ("+std::to_string(targets_age)+" ms)";
   return {};
@@ -499,6 +502,7 @@ std::string MotionContext::transfer(const MotionRequest& request,const std::atom
   const auto execution_deadline=dispatched+(request.operation=="run"?60min:10min);
   auto last_heartbeat=std::chrono::steady_clock::now();
   std::optional<std::chrono::steady_clock::time_point> cancel_deadline;
+  std::optional<std::chrono::steady_clock::time_point> feedback_deadline;
   std::string interruption;
   while(rclcpp::ok()) {
     std::optional<TransferStatus> job;
@@ -545,14 +549,24 @@ std::string MotionContext::transfer(const MotionRequest& request,const std::atom
           throw MotionFailure(outcome.phase,"MTC transfer "+phase+": "+job->detail,id);
         }
         if(phase!=expected)throw std::runtime_error("MTC transfer "+phase+": "+job->detail);
+        if(!plan_only && !endpoint.empty()) pending_tray_arm_ = tray_destination(request);
         return job->detail.empty()?"MTC transfer "+phase:job->detail;
       }
     }
 
     const auto now=std::chrono::steady_clock::now();
     if(!cancel_deadline) {
-      const auto health=request.operation=="run"?owner_health_error():std::string{};
-      if(!health.empty())interruption="MTC transfer interrupted by planning owner health: "+health;
+      bool waiting_home=false;
+      const auto health=request.operation=="run"?owner_health_error(&waiting_home):std::string{};
+      // Never affect readiness or dispatch. Only defer cancellation of an
+      // unexecuted solve while the stationary owner's new sample arrives.
+      if(waiting_home && job && job->phase=="PLANNING" && !stop) {
+        if(!feedback_deadline)feedback_deadline=now+400ms;
+      } else {
+        feedback_deadline.reset();
+      }
+      if(!health.empty() && (!feedback_deadline || now>=*feedback_deadline))
+        interruption="MTC transfer interrupted by planning owner health: "+health;
       else if(now>=execution_deadline)interruption="MTC transfer timed out";
       else if(now-last_heartbeat>=transfer_heartbeat_timeout)interruption="MTC transfer worker status became unavailable";
       if(stop || !interruption.empty()) {
@@ -582,15 +596,21 @@ void MotionContext::check_view_support(const MotionRequest& request,const std::a
 }
 
 std::string MotionContext::execute(const MotionRequest& request,const std::atomic_bool& stop) {
+  std::string tray_arm;
+  tray_arm.swap(pending_tray_arm_);  // only the immediate successor can consume the handoff
   if(unresolved() || recovery_required())throw std::runtime_error("Runtime blocked pending operator reconciliation");
-  if(((request.kind==MotionKind::MtcTransfer || request.kind==MotionKind::MtcTask) && request.operation=="run") ||
+  if((((request.kind==MotionKind::MtcTransfer && request.destination!="MoveUntilContact" &&
+        request.destination!="ForceControlledMove") || request.kind==MotionKind::MtcTask) && request.operation=="run") ||
      (request.kind==MotionKind::GraspCandidate && request.execute_candidate))specimen_work_=true;
   join_prime(&request);
   if(stop)return {};
   if(request.kind==MotionKind::MtcTask) {
     check_view_support(request,stop);
     if(stop)return {};
-    return plan_native_task(request,stop);
+    if(tray_arm.empty())return plan_native_task(request,stop);
+    auto successor=request;
+    successor.tray_arm=std::move(tray_arm);
+    return plan_native_task(successor,stop);
   }
   if(request.kind==MotionKind::MtcTransfer) {
     if(simulation)throw std::runtime_error("MTC transfer requires the planning runtime and grasp search services");

@@ -1,13 +1,54 @@
-import {useEffect,useRef} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {ArrowUp,ArrowDown,Copy,Route,Trash2} from 'lucide-react';
 import Field from './Field';
+import {VlaFields} from './VlaFields';
+import {ContactFields,DuringGrasp} from './ContactFields';
+import {taskFormats} from '../nodeLibrary';
+import {executionLabel} from '../editorPresentation';
 import ExecutionModeField from './ExecutionModeField';
 import MtcInspector,{NativeStageDetails} from './MtcInspector';
 import NodeIcon from './NodeIcon';
-import {canReparent,capacity,createNode,DEFAULTS,findNode,flatten,LABELS,MTC_HELD_SOURCES,MTC_PRINTERS,MTC_PRINTER_VISION_BACKENDS,MTC_TRANSFER_ARMS,MTC_TRANSFER_ZONES,MTC_TRANSFER_DESTINATIONS} from '../model';
-import {createHeldHomeSpec,createFaceTransferSpec,createWeighTransferSpec,WEIGH_TRANSFER_PROFILE,WEIGH_TRANSFER_ROUTE,FACE_GRASP_PROFILE,FACE_TRANSFER_ROUTE,supportsMtcExecution} from '../mtcSpec';
+import {callTarget,canReparent,capacity,createNode,DEFAULTS,findNode,flatten,LABELS,MTC_HELD_SOURCES,MTC_PRINTERS,MTC_PRINTER_VISION_BACKENDS,MTC_TRANSFER_ARMS,MTC_TRANSFER_ZONES,MTC_TRANSFER_DESTINATIONS} from '../model';
+import {createHeldHomeSpec,createHeldPlaceSpec,HELD_PLACE_PROFILE,createFaceTransferSpec,createWeighTransferSpec,WEIGH_TRANSFER_PROFILE,WEIGH_TRANSFER_ROUTE,FACE_GRASP_PROFILE,FACE_TRANSFER_ROUTE,setCompressionAxis,supportsMtcExecution} from '../mtcSpec';
 import {useLocale} from '../i18n';
-export default function Inspector({task,node,mtcStage,mtcEditor,catalog=[],states,trajectories={trajectories:[],available:false,message:''},errors,onEdit,onSelect,onOpenMtc,busy}) {
+
+function RegraspNumber({label,value,onChange,hint}) {
+ const [draft,setDraft]=useState(null);
+ return <Field label={label} hint={hint}>
+  <input type="number" step="any" value={draft??value} onChange={event=>{
+   setDraft(event.target.value);
+   if(Number.isFinite(event.target.valueAsNumber))onChange(event.target.valueAsNumber);
+  }} onBlur={()=>setDraft(null)}/>
+ </Field>;
+}
+
+function CompressionFields({node,onEdit}) {
+ const {t}=useLocale();
+ const {mtc,arm}=node.params;
+ const table=mtc.table_regrasp;
+ const setSpec=spec=>onEdit({type:'setMtc',id:node.id,spec});
+ const update=patch=>setSpec({...mtc,table_regrasp:{...table,...patch}});
+ return <>
+  <Field label={t('Compression axis')} hint={table?t('All branches use the same table point in world coordinates. No second scan.'):undefined}>
+   <select value={table?.axis??'z'} onChange={event=>setSpec(setCompressionAxis(mtc,arm,event.target.value,t))}>
+    <option value="z">{t('Z · Direct to UTM')}</option>
+    <option value="x">{t('X · Table regrasp')}</option>
+    <option value="y">{t('Y · Table regrasp')}</option>
+   </select>
+  </Field>
+  {table&&<>
+   {['Table X (mm)','Table Y (mm)'].map((label,i)=>
+    <RegraspNumber key={label} label={t(label)} value={Number((table.point_xy_m[i]*1000).toPrecision(12))} onChange={value=>{
+     const point_xy_m=[...table.point_xy_m];
+     point_xy_m[i]=value/1000;
+     update({point_xy_m});
+    }}/>)}
+   <RegraspNumber label={t('Print yaw (°)')} hint={t('Specimen rotation relative to the printer bed.')} value={table.print_yaw_deg} onChange={print_yaw_deg=>update({print_yaw_deg})}/>
+  </>}
+ </>;
+}
+
+export default function Inspector({task,tasks=[],node,mtcStage,mtcEditor,catalog=[],states,trajectories={trajectories:[],available:false,message:''},errors,onEdit,onSelect,onOpenMtc,busy}) {
  const {t,message,displayLabel}=useLocale();
  const pane=useRef(null);
  useEffect(()=>{
@@ -15,9 +56,15 @@ export default function Inspector({task,node,mtcStage,mtcEditor,catalog=[],state
  },[mtcEditor?.transferId,mtcEditor?.selectedId]);
  if(!node)return <aside className="inspector" aria-label={t('노드 속성')}><h2>{t('작업 정보')}</h2><fieldset disabled={busy}><Field label={t('작업 이름')}><input value={displayLabel(task.name)} onChange={e=>onEdit({type:'meta',values:{name:e.target.value}})}/></Field><Field label={t('설명')}><textarea rows={3} value={displayLabel(task.description)} onChange={e=>onEdit({type:'meta',values:{description:e.target.value}})}/></Field><p className="muted">{t('시작 노드가 없는 초안입니다.')}</p></fieldset></aside>;
  const entry=findNode(task,node.id); const p=node.params;
+ const called=node.type==='CallTask'?callTarget(node,tasks):null;
  const transferEditor=mtcEditor?.transferId===node.id?mtcEditor:null;
  const faceProfile=p.mtc?.grasp_profile===FACE_GRASP_PROFILE;
  const weighProfile=p.mtc?.grasp_profile===WEIGH_TRANSFER_PROFILE;
+ const bedProfile=p.mtc?.grasp_profile===HELD_PLACE_PROFILE;
+ const loadBedTemplate=()=>{
+  const spec=createHeldPlaceSpec(),arm=p.arm==='left'?'left':'right';
+  if(onEdit({type:'setMtc',id:node.id,spec,params:{source:'held',destination:'printer_'+arm,arm}}))transferEditor?.select(spec.branches[0].id);
+ };
  const loadWeighTemplate=()=>{
   const spec=createWeighTransferSpec(t);
   if(onEdit({type:'setMtc',id:node.id,spec,params:{...WEIGH_TRANSFER_ROUTE,arm:p.arm==='left'?'left':'right',vision_backend:undefined}}))transferEditor?.select(spec.branches[0].id);
@@ -32,9 +79,10 @@ export default function Inspector({task,node,mtcStage,mtcEditor,catalog=[],state
   const arm=p.arm==='auto'?(source==='utm_platen'?'left':'right'):p.arm;
   if(onEdit({type:'setMtc',id:node.id,spec,params:{source,destination:'held_home',arm,vision_backend:'graspnet'}}))transferEditor?.select(spec.branches[0].id);
  };
- const types=catalog.length?catalog.filter(item=>LABELS[item.type]):Object.keys(LABELS).map(type=>({type}));
+ const types=taskFormats(catalog.length?catalog:Object.keys(LABELS).map(type=>({type})));
  const platenPick=p.source==='utm_platen'&&p.destination==='held_home';
  const update=params=>{
+  if(bedProfile&&params.arm)params={...params,destination:'printer_'+params.arm};
   if(node.type==='MtcTransfer'&&(params.source||params.destination)&&
      (params.source??p.source)==='utm_platen'&&(params.destination??p.destination)==='held_home'){
    params={...params,vision_backend:'graspnet',arm:p.arm==='auto'?'left':p.arm};
@@ -42,7 +90,7 @@ export default function Inspector({task,node,mtcStage,mtcEditor,catalog=[],state
   return onEdit({type:'update',id:node.id,params});
  };
  const number=(key,min,max,step=1)=><input type="number" value={p[key]??''} min={min} max={max} step={step} onChange={e=>update({[key]:e.target.value===''?'':Number(e.target.value)})}/>;
- const options=(key,items,fallback='',invalid)=><select value={p[key]??fallback} aria-invalid={invalid} disabled={(faceProfile||weighProfile)&&Object.hasOwn(FACE_TRANSFER_ROUTE,key)} onChange={e=>update({[key]:e.target.value})}>{items.map(([value,label,disabled])=><option key={value} value={value} disabled={disabled}>{t(label)}</option>)}</select>;
+ const options=(key,items,fallback='',invalid)=><select value={p[key]??fallback} aria-invalid={invalid} disabled={(faceProfile||weighProfile||bedProfile)&&Object.hasOwn(FACE_TRANSFER_ROUTE,key)} onChange={e=>update({[key]:e.target.value})}>{items.map(([value,label,disabled])=><option key={value} value={value} disabled={disabled}>{t(label)}</option>)}</select>;
  const savedState=(key,label,empty='자세를 선택하세요')=><Field label={t(label)} hint={!states?.available?message(states?.message??''):states.states.length===0?t('저장된 자세가 없습니다.'):undefined}><select value={p[key]??''} onChange={e=>update({[key]:e.target.value})}><option value="">{t(empty)}</option>{p[key]&&!states?.states.includes(p[key])&&<option value={p[key]}>{p[key]} ({t('현재 목록에 없음')})</option>}{states?.states.map(state=><option key={state} value={state}>{state}</option>)}</select></Field>;
  const recording=trajectories.trajectories.find(item=>item.id===p.trajectory);
  const replayError=node.type!=='ReplayTrajectory'?'':!p.trajectory?'기록을 선택하세요.':trajectories.available&&!recording?'선택한 기록을 사용할 수 없습니다.':typeof p.speed!=='number'||!Number.isFinite(p.speed)||p.speed<0.1||p.speed>1?'재생 속도는 0.1~1.0 사이여야 합니다.':'';
@@ -50,6 +98,13 @@ export default function Inspector({task,node,mtcStage,mtcEditor,catalog=[],state
  const sameTransferZone=p.source===p.destination;
  const incompatibleTransfer=node.type==='MtcTransfer'&&!supportsMtcExecution(p.mtc);
  const transferRunHint=faceProfile?'실제 UTM 이송에는 검증된 단계 순서와 솔버가 필요합니다.':'실제 이송에는 기본 단계 순서가 필요합니다.';
+ const inlineStep=transferEditor?.inline&&transferEditor.inside&&transferEditor.graph.nodes.find(s=>s.id===transferEditor.selectedId);
+ if(inlineStep)return <aside ref={pane} className="inspector" aria-label={t('노드 속성')}>
+  <div className="inspector-title"><NodeIcon type={inlineStep.type}/><h2><strong>{inlineStep.type}</strong></h2></div>
+  <div className="node-type"><code>{node.id}</code><span>{inlineStep.id}</span></div>
+  <MtcInspector key={inlineStep.id} editor={transferEditor} node={node} stageReport={mtcStage} onEdit={onEdit} busy={busy}/>
+  <button className="mtc-open-editor" type="button" onClick={transferEditor.onShowOwner}><Route size={15}/>Path settings</button>
+ </aside>;
  return <aside ref={pane} className="inspector" aria-label={t('노드 속성')}>
   {node.type==='MtcTransfer'&&<>
    {faceProfile&&<p>{t('시편 면 파지 · 작업대 → UTM 압반')}</p>}
@@ -57,6 +112,7 @@ export default function Inspector({task,node,mtcStage,mtcEditor,catalog=[],state
     <div className="mtc-actions">
      <button type="button" disabled={busy} onClick={loadFaceTemplate}>{t('성공한 UTM 이송 불러오기')}</button>
      <button type="button" disabled={busy} onClick={loadHeldTemplate}>{t('파지 후 홈 복귀 불러오기')}</button>
+     <button type="button" disabled={busy} onClick={loadBedTemplate}>Place on printer bed</button>
      <button type="button" disabled={busy} onClick={loadWeighTemplate}>{t('계량 후 UTM 이송 불러오기')}</button>
      {faceProfile&&!transferEditor&&<button type="button" disabled={busy} onClick={()=>onEdit({type:'setMtc',id:node.id,spec:null})}>{t('기본 단계로 되돌리기')}</button>}
     </div>
@@ -72,6 +128,26 @@ export default function Inspector({task,node,mtcStage,mtcEditor,catalog=[],state
    <Field label={t('이름')}><input value={displayLabel(node.label)} onChange={e=>onEdit({type:'update',id:node.id,label:e.target.value})}/></Field>
    <Field label={t('노드 유형')} hint={node.children.length?t('하위 노드는 유지됩니다. 자식 수가 맞지 않는 유형은 부모로 감싸기를 사용하세요.'):undefined}><select value={node.type} onChange={e=>onEdit({type:'changeType',id:node.id,nodeType:e.target.value,defaults:types.find(item=>item.type===e.target.value)?.defaults})}>{!types.some(item=>item.type===node.type)&&<option value={node.type}>{t(LABELS[node.type]||node.type)}</option>}{types.map(item=><option key={item.type} value={item.type} disabled={node.children.length>capacity(item)}>{t(LABELS[item.type])}</option>)}</select></Field>
    <div className="node-type"><code>{node.type}</code><span>{node.id}</span></div>
+   {node.type==='VLA'&&<VlaFields key={node.id} params={p} update={update}/>}
+   {['MoveUntilContact','ForceControlledMove'].includes(node.type)&&<ContactFields p={p} update={update} options={options}/>}
+   {node.type==='CallTask'&&<div className="call-task-picker">
+    <Field label={t('Saved task')} hint={t('Uses the latest saved revision when the run starts.')}>
+     <select value={p.task_id} onChange={e=>update({task_id:e.target.value})} aria-invalid={!!p.task_id&&(!called||!!called.call_error)}>
+      <option value="">{t('Choose a saved task')}</option>
+      {p.task_id&&!called&&<option value={p.task_id} disabled>{p.task_id} · {t('Unavailable')}</option>}
+      {tasks.filter(item=>!item.archived_at&&item.id!==task.id).map(item=>
+       <option key={item.id} value={item.id} disabled={!!item.call_error||Object.hasOwn(item.calls??{},task.id)}>
+        {displayLabel(item.name)} · r{item.revision}{Object.hasOwn(item.calls??{},task.id)?' · Circular call':item.call_error?' · Unavailable':''}
+       </option>)}
+     </select>
+    </Field>
+    {called&&!called.call_error&&<div className="call-task-details">
+     <strong>{displayLabel(called.name)}</strong>
+     <span>{called.id} · r{called.revision}</span>
+     <span>{t(executionLabel(node,tasks))}</span>
+    </div>}
+    {p.task_id&&(!called||called.call_error)&&<p role="alert">{called?.call_error||t('Choose an active saved task.')}</p>}
+   </div>}
    {node.type==='MtcTask'&&<ExecutionModeField value={p.operation} onChange={operation=>update({operation})}/>}
    {node.type==='MoveTo'&&<>
     <Field label={t('팔')}>{options('group',[['left_arm','왼팔'],['right_arm','오른팔'],['both_arms','양팔',p.payload==='specimen']])}</Field>
@@ -93,8 +169,9 @@ export default function Inspector({task,node,mtcStage,mtcEditor,catalog=[],state
     <p className="recording-details">{t('Merger가 좌우 팔의 경로를 하나로 병합하고 충돌을 검사합니다. 이 노드는 경로만 계획합니다.')}</p>
    </>}
    {node.type==='MtcTransfer'&&<>
-    <Field label={t('출발 위치')}>{options('source',Object.entries(weighProfile?{held:'현재 팔에 장착된 시편'}:p.destination==='held_home'?MTC_HELD_SOURCES:MTC_TRANSFER_ZONES))}</Field>
+    <Field label={t('출발 위치')}>{options('source',Object.entries(weighProfile||bedProfile?{held:'현재 팔에 장착된 시편'}:p.destination==='held_home'?MTC_HELD_SOURCES:MTC_TRANSFER_ZONES))}</Field>
     {p.destination==='held_home'&&<Field label={t('인식 백엔드')}>{options('vision_backend',Object.entries(MTC_PRINTER_VISION_BACKENDS).filter(([key])=>!platenPick||key==='graspnet'),'graspnet')}</Field>}
+    {p.mtc?.grasp_profile==='held_home'&&p.destination==='held_home'&&Object.hasOwn(MTC_PRINTERS,p.source)&&<DuringGrasp p={p} update={update} tasks={tasks}/>}
     {platenPick&&savedState('through_home_to','HOME 경유 후 도착 자세','HOME에서 정지')}
     <Field label={t('도착 위치')} hint={sameTransferZone?t('출발 위치와 도착 위치를 다르게 선택하세요.'):undefined}>
      {options('destination',Object.entries(MTC_TRANSFER_DESTINATIONS),'',sameTransferZone)}
@@ -102,6 +179,10 @@ export default function Inspector({task,node,mtcStage,mtcEditor,catalog=[],state
     <Field label={t('팔')} hint={!tableTransfer?t('자동 배정은 작업대가 포함된 경로에서만 사용할 수 있습니다.'):undefined}>
      {options('arm',Object.entries(MTC_TRANSFER_ARMS).map(([value,label])=>[value,label,value==='auto'&&(!tableTransfer||platenPick)]),'',p.arm==='auto'&&(!tableTransfer||platenPick))}
     </Field>
+    {bedProfile&&<RegraspNumber label="Bed spread radius (mm)" value={p.mtc.placement_radius_mm??30}
+     hint="From the registered bed center. Set to 0 for the center."
+     onChange={radius=>radius>=0&&onEdit({type:'setMtc',id:node.id,spec:{...p.mtc,placement_radius_mm:radius}})}/>}
+    {weighProfile&&<CompressionFields key={node.id} node={node} onEdit={onEdit}/>}
     <ExecutionModeField value={p.operation} onChange={operation=>update({operation})} runDisabled={incompatibleTransfer}
      hint={incompatibleTransfer&&(!transferEditor||p.operation==='plan')?t(transferRunHint):undefined}/>
    </>}

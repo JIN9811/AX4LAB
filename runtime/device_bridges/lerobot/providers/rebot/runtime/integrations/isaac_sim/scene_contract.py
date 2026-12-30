@@ -55,6 +55,12 @@ def runtime_equipment_colliders(data, snapshot, assets):
     """
     import json
     import numpy as np
+    import sys
+    from pathlib import Path
+    package = str(Path(__file__).resolve().parents[2] / 'src/rebot_vr_mock')
+    if package not in sys.path:
+        sys.path.insert(0, package)
+    from rebot_vr_mock.desk_clearance import desk_front_vertices
     index=json.loads((assets/'index.json').read_text())
     result=dict(data)
     for entity in snapshot['entities']:
@@ -64,8 +70,10 @@ def runtime_equipment_colliders(data, snapshot, assets):
             transform=np.asarray(entity['world_transform'],float).copy()
             if descriptor['group']=='bed_z':transform[:3,3]+=transform[:3,2]*entity['bed_offset_m']
             with np.load(assets/(descriptor['key']+'.npz')) as mesh:
-                vertices=mesh['vertices']@transform[:3,:3].T+transform[:3,3]
-                parts.append(dict(vertices=vertices.tolist(),triangles=mesh['faces'].tolist(),
+                faces=mesh['faces']
+                local=desk_front_vertices(entity['asset'],mesh['vertices'],faces)
+                vertices=local@transform[:3,:3].T+transform[:3,3]
+                parts.append(dict(vertices=vertices.tolist(),triangles=faces.tolist(),
                                   name=descriptor['key'],link=descriptor['group'],
                                   runtime_group=descriptor['group']))
         result[entity['id']]=parts

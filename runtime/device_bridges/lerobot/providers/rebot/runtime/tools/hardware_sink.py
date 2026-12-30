@@ -36,7 +36,7 @@ from rebot_vr_mock.joint_interpolation import InterpolationConfig,JointInterpola
 from rebot_vr_mock.gripper_width import travel_profile
 from rebot_vr_mock.gripper_reconnect import idle_turn_windows, corroborated_opening
 from rebot_vr_mock.gripper_coordinates import load_gripper_zeros,checked_gripper_resume,closed_relative_position,continuous_opening
-from rebot_vr_mock.gripper_turn_reference import (TurnAnchor, NATIVE_RESUME_TOLERANCE,
+from rebot_vr_mock.gripper_turn_reference import (TurnAnchor, same_native_turn,
     load_turn_reference, save_turn_reference, save_turn_samples, read_document)
 
 class Reader(PositionReader):
@@ -71,8 +71,17 @@ class Reader(PositionReader):
             self.last_sample=now
             if interrupted:
                 self.verify_turn_anchor=True
-                if confirmed is None or abs(native-confirmed)>NATIVE_RESUME_TOLERANCE:
+                if not same_native_turn(getattr(self,'side',None),native,confirmed,previous,self.profile):
                     previous=None
+            if (previous is not None and window is not None and confirmed is not None
+                    and abs(native-confirmed) <= .005 and window.angle > previous + math.pi):
+                # A powered-down gripper can settle on the low alias without a
+                # read error. Only the OFF path below supplies such a window.
+                recovered=corroborated_opening(window,self.side,time.time(),native,previous+math.tau)
+                if recovered is not None:
+                    previous=recovered
+                    self.rejoined_turn=dict(frame_time=window.stamp,gap_mm=window.gap,
+                        prior_native_rad=confirmed,native_rad=native,opening_rad=recovered)
             if previous is None and interrupted and confirmed is not None:
                 # Encoder reset while stopped. A camera may disambiguate only
                 # the same confirmed mechanical opening, with a new native read.
@@ -161,6 +170,8 @@ class MotorSink(Node):
         self.readers={};self.status_readers={};self.sessions={};self.grippers={}
         self.pool=ThreadPoolExecutor(max_workers=2);self.fault='';self.raw={};self.hold_requested=False;self.side_errors={}
         self.feedback_errors={}
+        self.joint_torque={}
+        self.force_targets={}
         self.turn_windows={}
         self.loop_timing={};self.arm_timing={};self.first_fault_timing={};self.startup_reset_result=''
         self.telemetry=LatestTelemetry()
@@ -241,11 +252,13 @@ class MotorSink(Node):
             self.commands=self.telemetry_process.publisher('commands')
             self.status_pub=self.telemetry_process.publisher('status')
             self.contact_pub=self.telemetry_process.publisher('contact')
+            self.torque_pub=self.telemetry_process.publisher('torque')
         else:
             self.states=self.create_publisher(JointState,'/hardware/joint_states',1)
             self.commands=self.create_publisher(JointState,'/hardware/accepted_targets',1)
             self.status_pub=self.create_publisher(String,'/hardware/output_status',1)
             self.contact_pub=self.create_publisher(String,'/hardware/gripper_contact',1)
+            self.torque_pub=self.create_publisher(String,'/hardware/joint_torque',1)
         self.create_subscription(JointState,self.reference_topic,self.reference,qos_profile_sensor_data)
         self.create_subscription(String,'/vr/status',self.vr_status,1)
         self.mode_observation=None
@@ -690,8 +703,10 @@ class MotorSink(Node):
             self.gravity_ipc.submit(positions,sampled)
     def gravity_ready_by_side(self):
         if not self.gravity_enabled:return {s:True for s in SIDES}
-        now=time.monotonic()
         with self.gravity_lock:
+            # Sample the clock after acquiring the same lock as the publisher.
+            # A newer sample arriving while we wait must not get a negative age.
+            now=time.monotonic()
             return {side:(side not in self.gravity_rearm and side in self.gravity.starts
                 and now-self.gravity.starts[side][0]>=self.gravity.duration
                 and 0<=now-self.gravity.samples.get(side,([],float('-inf')))[1]<=.1) for side in SIDES}
@@ -855,6 +870,12 @@ class MotorSink(Node):
             q={s:[v[f'{s}_joint{i}'] for i in range(1,7)]+[v[f'{s}_gripper_joint1']] for s in SIDES}
             recovery={s:list(o.target) for s,o in self.sessions.items() if o.target is not None} if self.preserve_planning_support else None
             active={s for s in SIDES if self.lease.allowed[s]} if self.preserve_planning_support else None
+            for side,command in getattr(self,'force_targets',{}).items():
+                if side in active:
+                    age=time.time()-command['stamp']
+                    if not 0<=age<.1:raise ValueError('Expired torque sample')
+                    q[side][:6]=command['q']
+                    stamp=min(stamp,time.monotonic()-age)
             if self.trajectory_velocity:
                 velocities={}
                 for side in active:
@@ -871,6 +892,8 @@ class MotorSink(Node):
             for ramp in self.interpolators.values():ramp.clear()
     def vr_status(self,msg):
         self.normal_release={s:False for s in SIDES}
+        previous_force=getattr(self,'force_targets',{})
+        self.force_targets={}
         try:
             v=json.loads(msg.data)
             if v.get('backend')!='mock':raise ValueError('Unexpected controller graph')
@@ -900,6 +923,16 @@ class MotorSink(Node):
                     self.lease.status('HOLD',{s:False for s in SIDES},time.monotonic())
                 return
             if self.lease.mode=='HOLD' and v['mode']=='TELEOP' and not self.fault:self.hold_requested=False
+            commands=v.get('force_targets',{})
+            if commands:
+                if not self.force_supported() or len(commands)!=1:raise ValueError('Invalid force mode')
+                for s,item in commands.items():
+                    if s not in SIDES or not v['allowed'][s] or len(item['q'])!=6 or not all(map(math.isfinite,item['q'])):
+                        raise ValueError('Invalid contact targets')
+                self.force_targets=commands
+            for s in previous_force.keys() ^ commands.keys():
+                self.lease.values.pop(s,None)
+                self.interpolators[s].clear()
             self.lease.status(v['mode'],v['allowed'],time.monotonic())
             self.local_ids=v.get('trajectory_ids',{})
             self.normal_release={s:(v['mode']=='TELEOP' and
@@ -1138,7 +1171,7 @@ class MotorSink(Node):
                 or (saved.get('status') or {}).get('phase')!='IDLE'
                 or (saved.get('status') or {}).get('busy') is not False
                 or not (awaiting_handoff(self) or
-                        retained_feedback_gap(self.fault,self.first_fault_timing,self.side_errors))):
+                        retained_feedback_gap(self.fault,self.first_fault_timing,self.side_errors,new_reader=True))):
             return
         # The previous owner's failed proof cannot authorize this reader or
         # contribute targets. Start at zero samples and separate restored
@@ -1325,6 +1358,9 @@ class MotorSink(Node):
         elif not self.fault:
             response.success=True
             response.message='Feedback available. No motor command sent'
+        elif link.retry_held_feedback(self):
+            response.success=True
+            response.message='Confirming fresh feedback in HOLD. Torque unchanged'
         elif (awaiting_handoff(self) and self.mode_observer_available() and link.eligible(self)
                 and link.state.get('phase')=='handoff_required' and link.streak>=2
                 and 0<=time.time()-link.state.get('sampled_at',0.)<=12.):
@@ -1386,7 +1422,7 @@ class MotorSink(Node):
         if not response.success:raise RuntimeError(response.message)
         return 'Startup reset: '+response.message
 
-    def stopped_preflight(self,selected):
+    def stopped_preflight(self,selected,stopped_faults=None):
         # Read actual modes once for the entire selection before any clear.
         stopped=True
         for side in selected:
@@ -1400,10 +1436,29 @@ class MotorSink(Node):
                     # The selected motor already has active reporting on.
                     # Wait for the next frame without sending another request.
                     reply=status(ids,stamp,mode,allow_fault=True)
-                return self.one_mode(ids,reply)
+                verified=self.one_mode(ids,reply)
+                if stopped_faults is not None and verified[ids[0]]==0:
+                    report=status.latest(ids[0]) if hasattr(status,'latest') else None
+                    if (report and report['received']>=stamp and report['mode']==0 and report['flags']):
+                        stopped_faults.append((side,ids[0],report['flags']))
+                return verified
             modes=read_running_modes(list(enumerate(self.readers[side].motors,1)),probe)
             if set(modes)!=set(range(1,8)) or any(mode!=0 for mode in modes.values()):stopped=False
         return stopped
+
+    def isolated_reset_side(self):
+        incident=self.recovery.incident
+        if (not incident or not self.fault or not self.preserve_planning_support
+                or self.recovery_busy() or self.released_sides or self.off_unconfirmed
+                or self.feedback_errors or self.teaching_busy() or incident.get('blocked_reason')
+                or incident['id'] in self.recovery.attempted or incident['flags'] not in (2,16,18)):
+            return None
+        side,mid=incident['side'],incident['motor_id']
+        if (mid in range(1,7) and side in self.sessions and self.sessions[side].isolated=={mid}
+                and all(not s.isolated for arm,s in self.sessions.items() if arm!=side)
+                and not any(g.isolated for g in self.grippers.values())):
+            return side
+        return None
 
     def reset_errors(self,side,request,response):
         response.success=False
@@ -1413,21 +1468,72 @@ class MotorSink(Node):
         # Compatibility with clients which used reset-errors for a CAN timeout.
         # In particular, a failed link check must not fall through to Type 4.
         if (self.link.reader_restart or awaiting_handoff(self)
+                or (self.sessions and not self.released_sides and not self.recovery.incident and
+                    retained_feedback_gap(self.fault,self.first_fault_timing,self.side_errors))
                 or (self.link.live and not self.released_sides and not self.recovery.incident)):
             if not self.link.reported_fault:
                 return self.reset_communication(request,response)
-        selected=SIDES if side=='both' else (side,)
-        try:
-            if not self.stopped_preflight(selected):
-                response.message=f'{side}: motor torque is ON/HOLD; reset requires actual torque OFF'
+        # The panel's shared button can clear an already released bank while
+        # the opposite arm keeps its original HOLD session.
+        standalone=getattr(self.args,'command',None)=='reset-errors' and not self.sessions
+        if side=='both' and len(self.released_sides)==1 and (self.sessions or standalone):
+            released=next(iter(self.released_sides))
+            if self.fault and not self.fault.startswith(released+': '):
+                response.message='Fault is outside the released arm; no reset sent'
                 return response
+            side=released
+        selected=SIDES if side=='both' else (side,)
+        stopped_faults=[] if standalone else None
+        try:
+            all_stopped=self.stopped_preflight(selected,stopped_faults)
         except Exception as exc:
             # No control command was sent. Leave the original incident intact.
             response.message=f'{side}: stopped state unavailable; no reset sent: {exc}'
             return response
         finally:
             self.last=time.monotonic()
+        if not all_stopped:
+            if stopped_faults:
+                return self.clear_standalone_faults(stopped_faults,response)
+            response.message=f'{side}: motor torque is ON/HOLD and no stopped fault is available for reset'
+            return response
         return self._clear_stopped(side,selected,response)
+
+    def clear_standalone_faults(self,targets,response):
+        """A one-shot command may encounter a mixed bank after the owner exits."""
+        cleared=[]
+        for side,mid,flags in targets:
+            status=self.status_readers[side]
+            motor=self.readers[side].motors[mid-1]
+            try:
+                # Recheck this motor after the rest of the bank was scanned.
+                def probe(ids,stamp,mode):
+                    modes=self.one_mode(ids,status(ids,stamp,mode,allow_fault=True))
+                    report=status.latest(mid)
+                    if (modes[mid]!=0 or not report or report['received']<stamp
+                            or report['mode']!=0 or report['flags']!=flags):
+                        raise RuntimeError('Stopped fault changed before clear')
+                    return modes
+                read_running_modes([(mid,motor)],probe)
+                stamp=time.time()
+                motor.clear_error()
+                self.stopped_reply(side,mid,motor,stamp)
+                cleared.append(f'{side} motor {mid}')
+            except Exception as exc:
+                response.message=f'{side} motor {mid}: reset not confirmed: {exc}'
+                return response
+        # Never infer a whole arm is OFF or retire the peer's retained HOLD.
+        incident=self.recovery.incident or {}
+        if len(targets)==1 and (incident.get('side'),incident.get('motor_id'),incident.get('flags'))==targets[0]:
+            detail=str(MotorFault(mid,flags))
+            if (not incident.get('blocked_reason') and self.side_errors.get(side)==detail
+                    and self.first_fault_timing.get(side,{}).get('error')==detail):
+                self.clear_verified_faults(side)
+                self.save_control_state()
+        response.success=True
+        response.message='Cleared '+', '.join(cleared)+'. Other torque unchanged.'
+        if self.fault:response.message+=' Controller fault retained: '+self.fault
+        return response
 
     def _clear_stopped(self,side,selected,response):
         response.success=False
@@ -1644,9 +1750,12 @@ class MotorSink(Node):
             windows=getattr(self,'turn_windows',None)
             if windows:
                 for side,window in windows.items():
-                    if (not self.sessions and self.manual_enable and not self.local_trajectory
-                            and not self.recovery_busy() and not self.tracking.get(side,True)
-                            and self.feedback_errors.get(side,'').startswith('Gripper encoder turn unresolved')):
+                    interrupted=(not self.sessions and self.feedback_errors.get(side,'').startswith(
+                        'Gripper encoder turn unresolved'))
+                    released=(side in self.released_sides and not self.off_unconfirmed and not self.fault
+                              and not self.feedback_errors.get(side) and not any(self.tracking.values()))
+                    if (self.manual_enable and not self.local_trajectory and (interrupted or released)
+                            and not self.recovery_busy() and not self.tracking.get(side,True)):
                         self.readers[side].turn_window=window
             def send(s):
                 acquired=time.monotonic();source_stamp=self.get_clock().now().to_msg()
@@ -1807,6 +1916,22 @@ class MotorSink(Node):
                 for side,(q,_,_) in observations.items():
                     names,values=positions_to_joints(side,q);observed.name.extend(names);observed.position.extend(values)
                 self.telemetry.submit('states',lambda msg=observed:self.states.publish(msg))
+            if hasattr(self,'torque_pub'):
+                fresh={}
+                for side,session in self.sessions.items():
+                    if side not in observations or side in self.released_sides or self.fault:continue
+                    # Position-only readers have no torque channel. Do not
+                    # publish an old sample or fault the position control loop.
+                    read_effort=getattr(self.status_readers[side],'arm_feedback',None)
+                    if read_effort is None:continue
+                    sample=read_effort(session.ack_feedforward)
+                    if sample:
+                        sample['position_rad']=list(observations[side][0][:6])
+                        fresh[side]=sample
+                self.joint_torque=fresh
+                if fresh:
+                    self.telemetry.submit('torque',lambda rows=fresh:self.torque_pub.publish(
+                        String(data=json.dumps(rows,allow_nan=False,separators=(',',':')))))
             if not self.sessions:
                 if (self.args.drive and not self.manual_enable and not self.fault and not self.hold_requested and len(self.raw)==2 and self.lease.ready_to_enable and
                     0<=start-self.lease.status_time<=.5 and 0<=start-self.lease.reference_time<=.1 and
@@ -1826,12 +1951,17 @@ class MotorSink(Node):
             self.record_fault(exc)
         finally:
             self.loop_timing['work_ms']=(time.monotonic()-start)*1000
+    def force_supported(self):
+        return (getattr(self,'preserve_planning_support',False) and self.input_source=='direct'
+                and not self.local_trajectory and not self.trajectory_velocity)
+
     def report(self):
         reference_age_ms=(time.monotonic()-self.lease.reference_time)*1000
         # Startup/teaching invalidate the reference; strict JSON clients reject Infinity.
         if not math.isfinite(reference_age_ms):reference_age_ms=None
         v={'path':'Quest -> original IK/JTC -> '+('LeRobot -> ' if self.input_source=='lerobot' else '')+'RS motors',
            'lifecycle':'session_v1','controller_running':not self.exit_requested,'pid':os.getpid(),
+           'joint_torque':getattr(self,'joint_torque',{}),'force_control_version':int(self.force_supported()),
            'local_trajectory':self.local_trajectory,'local_trajectories':self.local_status(),
            'trajectory_velocity':self.trajectory_velocity,'commanded_velocity':{s:o.ack_velocity for s,o in self.sessions.items()},
            'teaching':{s:mode.status() for s,mode in self.teaching.items()},'teaching_rearm':self.teaching_rearm,
@@ -1876,6 +2006,12 @@ class MotorSink(Node):
         v['gripper_reconnect']={side:reader.rejoined_turn for side,reader in self.readers.items()
                                   if getattr(reader,'rejoined_turn',None)}
         v['first_fault_timing']=copy.deepcopy(self.first_fault_timing)
+        if self.fault:
+            v['feedback_reset_available']=bool(
+                self.hold_requested and not self.recovery.incident and not self.link.reported_fault
+                and not self.off_unconfirmed and not self.released_sides
+                and self.link.idle_owner and idle_planning(self)
+                and retained_feedback_gap(self.fault,self.first_fault_timing,self.side_errors))
         if self.fault and self.link.blocked:
             v['link_recovery_blocked']=True
         if awaiting_handoff(self):
@@ -1890,6 +2026,7 @@ class MotorSink(Node):
             v['last_link_recovery']={k:self.link.history.get(k) for k in ('phase','recovered_at','fault')}
         v['startup_reset_result']=self.startup_reset_result
         v['motor_fault_incident']=copy.deepcopy(self.recovery.incident)
+        v['isolated_reset_side']=self.isolated_reset_side()
         v['recovery']=self.recovery.status()
         v['recovery_rearm']=self.recovery_rearm
         v['telemetry']=self.telemetry.snapshot()
@@ -1931,7 +2068,7 @@ class MotorSink(Node):
         self.status_pub.publish(String(data=payload))
         # Only the existing, inhibited owner may link an interrupted turn.
         # No file or camera operation runs in tick(), startup or an enable path.
-        if getattr(self,'feedback_errors',None):
+        if getattr(self,'feedback_errors',None) or getattr(self,'released_sides',None):
             root=Path(__file__).resolve().parents[1]/'.runtime/grasp-search'
             self.turn_windows=idle_turn_windows(root,json.loads(payload),time.time())
         elif getattr(self,'turn_windows',None):

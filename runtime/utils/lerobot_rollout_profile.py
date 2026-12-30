@@ -29,6 +29,7 @@ DEFAULT_LEROBOT_ROLLOUT_PROFILE: dict[str, Any] = {
     "rollout_temporal_ensemble": False,
     "rollout_temporal_ensemble_coeff": 0.01,
     "rollout_inference_type": "",
+    "rollout_remote_endpoint_id": "",
     "rollout_rtc_execution_horizon": None,
     "rollout_rtc_max_guidance_weight": None,
     "rollout_action_queue_size_to_get_new_actions": None,
@@ -44,6 +45,7 @@ _STRING_LIMITS = {
     "policy_repo_id": 240,
     "task_instruction": 2000,
     "rollout_inference_type": 40,
+    "rollout_remote_endpoint_id": 80,
 }
 
 
@@ -109,7 +111,7 @@ def normalize_lerobot_rollout_profile(raw: dict[str, Any] | None) -> dict[str, A
         profile["policy_type"] = DEFAULT_LEROBOT_ROLLOUT_PROFILE["policy_type"]
     if profile["observation_pipeline_id"] not in {"legacy_lerobot", "rgbd_sidecar", "raw_depth_adapter"}:
         profile["observation_pipeline_id"] = DEFAULT_LEROBOT_ROLLOUT_PROFILE["observation_pipeline_id"]
-    if profile["rollout_inference_type"] not in {"", "sync", "rtc"}:
+    if profile["rollout_inference_type"] not in {"", "sync", "rtc", "remote"}:
         profile["rollout_inference_type"] = ""
 
     for key in (
@@ -146,6 +148,9 @@ def load_lerobot_rollout_profile(*, fallback: dict[str, Any] | None = None, path
     path = paths.memory_root / "lerobot_rollout_profile.json" if paths is not None else LEROBOT_ROLLOUT_PROFILE_PATH
     fallback = {**(fallback or {}), "rollout_linear_enabled": False}
     if not path.exists():
+        # An agent deployment is task-specific and must not silently opt standalone sessions in.
+        if fallback.get("rollout_inference_type") == "remote":
+            fallback.update(rollout_inference_type="sync", rollout_remote_endpoint_id="")
         return normalize_lerobot_rollout_profile(fallback)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))

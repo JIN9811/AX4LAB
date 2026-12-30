@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT/'src/rebot_vr_mock'))
 from rebot_vr_mock.model import build_model
 from rebot_vr_mock.grasp_geometry import CAMERA_SERIALS, fk
 from rebot_vr_mock.hardware_observation import positions_to_joints
+from rebot_vr_mock.skill_camera import CameraTap
 
 
 def state(path):
@@ -58,7 +59,10 @@ class WristStream:
         self.last_report = 0.
         self.warmed = False
         self.evidence = None
+        self.record_until = self.last_frame_saved = 0.
+        self.writer = self.pending = None
         self.frames = rs.frame_queue(1)
+        self.skill_tap = CameraTap(side + '_wrist')
         self.align = rs.align(rs.stream.color)
         self.cloud = rs.pointcloud()
         self.pipeline = rs.pipeline(context)
@@ -86,8 +90,22 @@ class WristStream:
             return
         if self.evidence is not None:
             self.evidence.observe(synced)
-        self.frames.enqueue(frame)
         now = time.time()
+        # An optional short evidence clip shares the resident stream. Never
+        # let JPEG encoding queue up or hold a RealSense frame for disk I/O.
+        if (now < self.record_until and now-self.last_frame_saved >= .045
+                and (self.pending is None or self.pending.done())):
+            try:
+                if self.writer is None:
+                    self.writer = ThreadPoolExecutor(max_workers=1)
+                rgb = np.asanyarray(synced.get_color_frame().get_data()).copy()
+                dest = self.health.with_suffix('.clip') / f'{now}.jpg'
+                self.pending = self.writer.submit(Image.fromarray(rgb).save, dest, quality=94)
+                self.last_frame_saved = now
+            except (RuntimeError, ValueError, OSError):
+                self.record_until = 0.
+        self.skill_tap.observe(synced)
+        self.frames.enqueue(frame)
         if self.health is not None and self.warmed and now - self.last_report >= .5:
             self.last_report = now
             try:
@@ -101,6 +119,9 @@ class WristStream:
                         status['aperture'] = result
                 temp.write_text(json.dumps(status))
                 temp.replace(self.health)
+                clip = self.health.with_suffix('.clip')
+                if clip.is_dir():
+                    self.record_until = (clip/'record').stat().st_mtime + 45.
             except OSError:
                 pass
 
@@ -135,6 +156,9 @@ class WristStream:
         if self.evidence is not None:
             self.evidence.close()
         self.pipeline.stop()
+        self.skill_tap.close()
+        if self.writer is not None:
+            self.writer.shutdown(wait=False)
 
     def capture(self, status_path, output, model):
         requested = time.time()
@@ -182,7 +206,15 @@ def camera_handlers(sides, lifetime, health=None):
     streams, errors = {}, {}
     for side in sides:
         try:
-            stream = WristStream(context, side, health)
+            try:
+                stream = WristStream(context, side, health)
+            except RuntimeError as exc:
+                if 'failed to set power state' not in str(exc).lower():
+                    raise
+                # The two wrist devices can be powered up concurrently.
+                # Retry the affected serial once, staggered across USB ports.
+                time.sleep(.45 if side == 'left' else .85)
+                stream = WristStream(context, side, health)
             streams[side] = stream
             lifetime.callback(stream.close)
         except RuntimeError as exc:

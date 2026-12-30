@@ -70,3 +70,63 @@ it('adds a sibling inside a decorator without breaking its one-child limit',asyn
  fireEvent.click(button('Undo'));
  expect(cached().root).toEqual(root);
 });
+
+it('adds a linked Call Task from the common library and keeps only its ID in the draft',async()=>{
+ api.catalog.mockResolvedValue({nodes:[...nodeTypes,'CallTask'].map(type=>({type}))});
+ api.tasks.mockResolvedValue({tasks:[
+  {id:printer.id,name:'This task',revision:1},
+  {id:'sample',name:'Sample pickup',revision:3,call_profile:[{type:'MtcTransfer',params:{operation:'run'}}]},
+  {id:'hidden',name:'Archived',revision:2,archived_at:'2026-12-28'},
+  {id:'circular',name:'Ancestor',revision:1,calls:{[printer.id]:1}},
+ ]});
+ mountTask(printer);
+ const library=within(screen.getByRole('complementary',{name:'Task and node library'}));
+ fireEvent.click(await library.findByTitle('CallTask'));
+ const picker=screen.getByRole('combobox',{name:'Saved task'});
+ expect(within(picker).queryByText(/This task|Archived/)).toBeNull();
+ expect(within(picker).getByText(/Ancestor/)).toBeDisabled();
+ fireEvent.change(picker,{target:{value:'sample'}});
+ expect(cached().root.children[0]).toEqual(printer.root);
+ expect(cached().root.children[1]).toMatchObject({type:'CallTask',params:{task_id:'sample'},children:[]});
+ expect(screen.getByText('sample · r3')).toBeVisible();
+ fireEvent.click(button('Delete subtree'));
+ expect(cached().root.children).toEqual([printer.root]);
+ fireEvent.click(button('Undo'));
+ expect(cached().root.children[1].params).toEqual({task_id:'sample'});
+});
+
+it('allows adding a row when the catalog arrives after the dialog opened',async()=>{
+ let resolveCatalog;
+ api.catalog.mockReturnValueOnce(new Promise(resolve=>{resolveCatalog=resolve;}));
+ mountTask(printerWorkflow);
+ fireEvent.click(button('Simple'));
+ fireEvent.click(button('Add row at Observe, grasp and return home'));
+ const dialog=within(screen.getByRole('dialog',{name:'Add row'}));
+ const submit=dialog.getByRole('button',{name:'Add row'});
+ expect(submit).toBeDisabled();
+ resolveCatalog({nodes:nodeTypes.map(type=>({type}))});
+ expect(await dialog.findByRole('button',{name:/MtcTask/})).toHaveAttribute('aria-pressed','true');
+ expect(submit).toBeEnabled();
+ fireEvent.click(submit);
+ expect(cached().root.children.at(-1).type).toBe('MtcTask');
+ fireEvent.click(button('Undo'));
+ expect(cached()).toEqual(printerWorkflow);
+});
+
+it('shares compact task cards with the original tree and restores the expanded stages',async()=>{
+ mountTask(printerWorkflow);
+ await screen.findByTitle('Wait');
+ const ids=()=>Array.from(document.querySelectorAll('.task-card'),el=>el.dataset.nodePath);
+ const cards=[printerWorkflow.root.id,...printerWorkflow.root.children.map(n=>n.id)];
+ const count=()=>document.querySelectorAll('.react-flow__node').length;
+ const detailedCount=count();
+ expect(detailedCount).toBeGreaterThan(cards.length);
+ expect(ids()).toEqual(cards);
+ fireEvent.click(button('Simple'));
+ expect(ids()).toEqual(cards);
+ expect(count()).toBe(cards.length);
+ expect(document.querySelector('.tree-canvas')).not.toHaveClass('task-flow');
+ fireEvent.click(button('Detailed'));
+ expect(count()).toBe(detailedCount);
+ expect(cached()).toEqual(printerWorkflow);
+});

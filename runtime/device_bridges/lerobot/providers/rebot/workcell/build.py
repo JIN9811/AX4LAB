@@ -9,10 +9,13 @@ from scipy.spatial.transform import Rotation
 
 import trimesh
 from layout import ROOT,transforms
+from desk_geometry import (APRON_CENTER_MM, APRON_HEIGHT_MM, EQUIPMENT_MOUNT_MM,
+                           EQUIPMENT_OFFSET_MM, FLOOR_MM, TOP_MM, desk_vertices)
 W=WORK_ROOT.parent;VR=RUNTIME_ROOT;PR=MODEL_ROOT/'bambu-x2d-combo-model';DESK=MODEL_ROOT/'2s-living-desk-1600'
 sys.path.insert(0,str(VR/'tools'));sys.path.insert(0,str(VR/'src/rebot_vr_mock'))
 from export_workcell_preview import scene_data
 from rebot_vr_mock.model import build_model
+from rebot_vr_mock.desk_clearance import desk_front_vertices
 from rebot_vr_mock.utm_scene import UTMSceneModel
 assets={}
 def color(c):
@@ -21,6 +24,8 @@ def color(c):
 def add(asset,name,v,f,c='#aaaaaa',tf=None,collision=False,**kw):
  a=assets.setdefault(asset,{'parts':[],'collisions':[]});v=np.asarray(v,float);f=np.asarray(f,int)
  if tf is not None:v=v@tf[:3,:3].T+tf[:3,3]
+ if collision and (asset,name) in {('desk','tabletop'),('foamboard','foamboard_front')}:
+  v=desk_front_vertices(asset,v,f)
  item={'name':name,'vertices':v,'faces':f,'color':color(c),'roughness':kw.get('roughness',.45),'metallic':kw.get('metallic',0.)}
  for k in ['opacity','transmission','ior','thickness_m','glass_color','group','link']:
   if k in kw:item[k]=kw[k]
@@ -65,10 +70,12 @@ for link in robot.findall('link'):
    if mat is not None:
     col=mat.find('color');rgba=col.get('rgba') if col is not None else materials.get(mat.get('name'),'0.65 0.67 0.68 1');c=np.fromstring(rgba,sep=' ')[:3]
    add(a,ln+'_'+str(i),m.vertices,m.faces,c,base@fk[ln]@t,collision=kind=='collision')
-# Independent desk, unchanged from user-measured dimensions.
+# Fit the assembly without changing the original desk product model.
 d=json.loads((DESK/'scene.json').read_text())
 for kind in ['parts','collisions']:
- for p in d[kind]:add('desk',p['name'],p['vertices'],p['faces'],p.get('color','#eeeeee'),collision=kind=='collisions',roughness=p.get('roughness',.4),group=p.get('group',''))
+ for p in d[kind]:
+  v=desk_vertices(p['name'],p['vertices'],d['anchors']['tabletop'][2])
+  add('desk',p['name'],v,p['faces'],p.get('color','#eeeeee'),collision=kind=='collisions',roughness=p.get('roughness',.4),group=p.get('group',''))
 # Printer defaults reflect photos: door removed, bed low. Common source reused twice.
 sys.path.insert(0,str(PR));from runtime import EquipmentState
 printer_state=EquipmentState(PR);printer_state.update(bed_down_mm=260);printer_state.configure(door_installed=False);pt=printer_state.transforms()
@@ -102,21 +109,21 @@ for name,tf in utf.items():
    fkey=name+('_triangles' if suffix=='_vertices' else '_f');add('utm',name,um.meshes[name+suffix],um.meshes[fkey],'#888888',tf,collision=True);break
 # Foamboard is the photographed vertical front apron: thickness measured,
 # height/depth extent photograph-derived; separate editable element.
-box('foamboard','foamboard_front',[.005,.9,.178],[0,0,0],'#f4f3ed',collision_size=[.010,.9,.178])
+box('foamboard','foamboard_front',[.005,.9,APRON_HEIGHT_MM/1000],[0,0,0],'#f4f3ed',collision_size=[.010,.9,APRON_HEIGHT_MM/1000])
 # Placement coordinates: world Z=wood table top, +X away from UTM.
 layout=dict(schema='ax4lab.layout.v1',revision=1,frame='wood_table_surface',units='mm/degrees',placement_calibrated=False,
- notes=['Desk near edge X=900-350=550 mm, measured user constraint.', 'Desk Y=-300 mm is D555 corner estimate; printer/scale poses are provisional.', 'Desk top Z=748-565=183 mm; D555 plane difference ~188 mm.', 'Foamboard thickness5 mm user-measured, height178 and width900 mm photo estimates.', 'No monitor. Arrangement editor does not send commands or alter live MoveIt.'],entities=[])
+ notes=['Desk near edge X=900-350=550 mm, measured user constraint.', 'Desk Y=-300 mm is D555 corner estimate; printer/scale poses are provisional.', 'Desk height follows left fingertip contact. D555 heights are support-relative.', 'The 5 mm foamboard spans from the bench to the underside of the desktop.'],entities=[])
 es=layout['entities'];es.append(elem('bench','로봇 작업대','bench',[0,0,0]))
 for side in bases:
  b=bases[side];es.append(elem(side+'_arm',('왼팔' if side=='left' else '오른팔'),'left_arm' if side=='left' else 'right_arm',b[:3,3]*1000,Rotation.from_matrix(b[:3,:3]).as_euler('xyz',degrees=True),parent='bench'))
 es.append(elem('utm','UTM · QM100T','utm',um.base[:3,3]*1000,Rotation.from_matrix(um.base[:3,:3]).as_euler('xyz',degrees=True)))
-es.append(elem('desk','책상 · 1600','desk',[850,-300,-565],[0,0,-90],source='user_dimensions_and_D555'))
+es.append(dict(elem('desk','책상 · 1600','desk',[850,-300,FLOOR_MM],[0,0,-90],source='user_dimensions_and_D555'),
+               top_mm=TOP_MM,equipment_offset_mm=EQUIPMENT_OFFSET_MM))
 # Desk-local x points world -Y; desk-local y points world +X.
-es.append(elem('printer_left','X2D · 왼쪽','printer',[-620,0,748],parent='desk',source='D555_estimate'))
-es.append(elem('printer_right','X2D · 오른쪽','printer',[40,0,748],parent='desk',source='D555_estimate'))
-es.append(elem('scale','저울 · CAS','scale',[-310,-218,748],[0,0,90],parent='desk',source='D555_pan_centre_minus_existing43mm_offset'))
-es.append(elem('foamboard','폼보드 · 5mm','foamboard',[-300,-302.5,641],[0,0,90],parent='desk',source='user_thickness_photo_extent'))
-# Foamboard centre world X547.5 Y0 Z76: from underside top Z165 to wood Z-13.
+es.append(elem('printer_left','X2D · 왼쪽','printer',[-620,0,EQUIPMENT_MOUNT_MM],parent='desk',source='D555_estimate'))
+es.append(elem('printer_right','X2D · 오른쪽','printer',[40,0,EQUIPMENT_MOUNT_MM],parent='desk',source='D555_estimate'))
+es.append(elem('scale','저울 · CAS','scale',[-310,-218,EQUIPMENT_MOUNT_MM],[0,0,90],parent='desk',source='D555_pan_centre_minus_existing43mm_offset'))
+es.append(elem('foamboard','폼보드 · 5mm','foamboard',[-300,-302.5,APRON_CENTER_MM],[0,0,90],parent='desk',source='user_thickness_photo_extent'))
 STATE_ROOT.mkdir(parents=True,exist_ok=True)
 (STATE_ROOT/'evidence').mkdir(exist_ok=True)
 (STATE_ROOT/'layout.initial.json').write_text(json.dumps(layout,ensure_ascii=False,indent=2))

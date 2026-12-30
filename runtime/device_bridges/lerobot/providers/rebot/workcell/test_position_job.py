@@ -8,7 +8,7 @@ class SaveTests(unittest.TestCase):
  def setUp(self):
   self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name)
   for name in ('layout.json','layout.initial.json'):(self.root/name).write_bytes((ROOT/name).read_bytes())
-  self.patch=patch.object(storage,'ROOT',self.root);self.patch.start()
+  self.patch=patch.object(storage,'STATE_ROOT',self.root);self.patch.start()
  def tearDown(self):self.patch.stop();self.temp.cleanup()
  def test_only_accepted_pose_changes_and_bed_state_survives(self):
   original,etag=storage.read();report={'results':{'printer_left':{'accepted':True,'xyz_mm':[-590,16,748],'rpy_deg':[0,0,-1]},'scale':{'accepted':False}}}

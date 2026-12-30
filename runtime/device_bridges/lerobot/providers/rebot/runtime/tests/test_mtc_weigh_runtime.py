@@ -21,6 +21,101 @@ from scan_motion import pose
 from utm_specimen_faces import CARRY_IK_SEED, PREGRASP_IK_SEED
 
 
+@pytest.mark.parametrize('side', ['left', 'right'])
+def test_table_cartesian_keeps_future_scene_and_checks_compact_result(side, tmp_path, monkeypatch):
+    from pathlib import Path
+    from builtin_interfaces.msg import Duration
+    from moveit_msgs.srv import GetCartesianPath
+    from rclpy.serialization import deserialize_message, serialize_message
+    from trajectory_msgs.msg import JointTrajectoryPoint
+    import pick_planner_worker as worker
+
+    root = tmp_path / '.runtime/task-console'
+    root.mkdir(parents=True)
+    monkeypatch.setattr(worker, 'ROOT', tmp_path)
+    planner = worker.PickPlannerWorker(tmp_path / 'planner.log')
+    planner.compact_cartesian = True
+    node = NS(side=side, pick_planner=planner, stop_event=planner.closing)
+    start = PlanningScene().robot_state
+    start.attached_collision_objects = [
+        AttachedCollisionObject(link_name=side+'_tcp', object=CollisionObject(id='grasp_search_specimen')),
+        AttachedCollisionObject(object=CollisionObject(id=side+'_gripper_left_asset'))]
+    result = GetCartesianPath.Response(fraction=1.)
+    result.error_code.val = 1
+    result.solution.joint_trajectory.points = [
+        JointTrajectoryPoint(), JointTrajectoryPoint(time_from_start=Duration(sec=1))]
+
+    def respond(command, canceled):
+        assert command['compact_cartesian'] and not canceled()
+        folder = root / Path(command['directory']).name
+        req = deserialize_message((folder/'cartesian.cdr').read_bytes(), GetCartesianPath.Request)
+        assert req.start_state == start and req.avoid_collisions
+        assert (req.group_name, req.link_name) == (side+'_arm', side+'_tcp')
+        assert req.max_step == .004
+        assert (req.max_velocity_scaling_factor, req.max_acceleration_scaling_factor) == (.8, .7)
+        (folder/'cartesian-result.cdr').write_bytes(serialize_message(result))
+
+    monkeypatch.setattr(planner, '_request', respond)
+    def query():
+        return PickMixin.pick_cartesian(node, start, np.eye(4), max_step=.004, scaling=(.8, .7), compact=True)
+    assert query() == result.solution
+    result.fraction = .8
+    with pytest.raises(RuntimeError, match='incomplete or colliding'):
+        query()
+    assert not list(root.iterdir())
+
+
+@pytest.mark.parametrize('side', ['left', 'right'])
+def test_empty_jaw_withdraws_vertically_before_home_only_on_linked_miss(side, monkeypatch):
+    from threading import Event
+    import table_miss
+
+    events = []
+    start = PlanningScene().robot_state
+    tcp = np.eye(4)
+    tcp[:3, 3] = [.345, .085 if side == 'left' else -.085, .035]
+    node = NS(side=side, moving=False, stop_event=Event(), model=None, scene_has_payload=False,
+              point_release_pending=False, route_lease_token='lease', pick_check=lambda: None,
+              place_state=lambda: start, log=lambda *a, **kw: None, go_home=events.append)
+    lease = NS(close=lambda: events.append('release'))
+    monkeypatch.setattr(table_miss, 'fk', lambda *a: {side+'_tcp': tcp})
+    def solve(state, goal, **kwargs):
+        assert state is start
+        np.testing.assert_allclose(goal[:3,:3], tcp[:3,:3])
+        np.testing.assert_allclose(goal[:3,3]-tcp[:3,3], [0,0,.055])
+        return NS(joint_trajectory=JointTrajectory())
+    node.pick_cartesian = solve
+    node.pick_run_trajectory = lambda segment, **kw: events.append(segment.joint_trajectory.header.frame_id)
+    job = dict(run_id='example')
+    def recover(width):
+        return table_miss.return_empty_gripper(node, job, lease, width, .057)
+    monkeypatch.setattr(table_miss, 'recovery_enabled', lambda _: False)
+    assert not recover(.010)
+    monkeypatch.setattr(table_miss, 'recovery_enabled', lambda _: True)
+    assert not recover(.027)
+    node.stop_event.set()
+    assert not recover(.010)
+    node.stop_event.clear()
+    assert not events
+    assert recover(.010)
+    assert events == ['object-scan:lease', 'release', 'home_'+side]
+
+
+def test_encode_shared_poses_is_exact_and_scoped_to_one_request():
+    from mtc_weigh_transfer import encode_candidate_poses
+    from grasp_mtc_bridge import _pose
+    pose = np.eye(4)
+    shifted = pose.copy()
+    shifted[2, 3] = 1e-12
+    rows = [{'a': pose, 'b': pose.copy()}, {'a': shifted, 'b': pose}]
+    expected = [{k: _pose(v) for k, v in row.items()} for row in rows]
+    assert encode_candidate_poses(rows, ('a', 'b')) == 2
+    assert rows == expected
+    assert encode_candidate_poses([{'a': pose}], ('a',)) == 1
+    with pytest.raises(ValueError, match='Invalid grasp pose'):
+        encode_candidate_poses([{'a': pose.ravel()}], ('a',))
+
+
 @pytest.fixture
 def runtime(monkeypatch, tmp_path):
     import graspnet_mtc_pick
@@ -94,9 +189,11 @@ def runtime(monkeypatch, tmp_path):
             return choices, placements
         monkeypatch.setattr(scale_transfer_geometry, 'scale_transfer_candidates', geometry)
         def plan(node, phase, *, candidates, mtc, **kwargs):
+            from table_regrasp import TABLE_ARM_TARGETS
             planned.update(candidates=deepcopy(candidates), options=kwargs)
             names = [step['target'] for step in mtc['branches'][0]['stages']
-                     if step.get('target') in (*scale_transfer_geometry.POSE_TARGETS, 'home')]
+                     if step.get('target') in (*scale_transfer_geometry.POSE_TARGETS, *TABLE_ARM_TARGETS,
+                                               'home_transit', 'table_home_transit', 'exit', 'home')]
             paths = [NS(name=name, joint_trajectory=JointTrajectory()) for name in names]
             return 0, paths, {'arm_stages': names, 'mtc_graph': {'stages': [{'id': 'route', 'type': 'SerialContainer'}]}}
         monkeypatch.setattr(graspnet_mtc_pick, 'plan_segments', plan)
@@ -187,6 +284,205 @@ def test_connected_continuation_preplans_without_motion_and_reuses_full_route(ru
     run_weigh_transfer(case.node, case.job)
     assert case.job['home_reached'] and case.job['weight_g'] == 12.3
     assert 'PLANNING' not in phases
+
+
+def table_case(runtime, side, axis, *, via_home=False):
+    from rebot_tasks.mtc_spec import with_table_regrasp
+    case = runtime(side, measurement_error=True, lift_for_weigh=True)
+    job = case.job
+    job.update(run_id='xy', node_id='through-table', printer_yaw_rad=np.pi / 2)
+    spec = job['mtc']
+    spec['table_regrasp'] = dict(axis=axis, point_xy_m=[.345, .085 if side == 'left' else -.085],
+                                 print_yaw_deg=0)
+    old = spec['branches'][0]['stages']
+    by_key = {entry.get('target') or entry.get('action') or entry.get('operation'): entry for entry in old}
+    spec['branches'][0]['stages'] = [
+        by_key.get(s[0], dict(id=s[0], name=s[0], **(
+            dict(target=s[0], solver=s[1]) if len(s) == 2 else dict(action=s[0]))))
+        for s in with_table_regrasp(WEIGH_LEGACY_RUN_STEPS, via_home=via_home)]
+    return case
+
+
+@pytest.mark.parametrize('side', ['left', 'right'])
+@pytest.mark.parametrize('axis', ['x', 'y'])
+def test_table_home_blends_into_utm_without_a_second_action_goal(runtime, side, axis):
+    from mtc_continuation import continuation_key
+    case = table_case(runtime, side, axis, via_home=True)
+    node, job = case.node, case.job
+    stages = job['mtc']['branches'][0]['stages']
+    i = next(i for i, s in enumerate(stages) if s.get('target') == 'table_carry')
+    stages.insert(i, dict(id='scale-pass', name='To table', target='home_transit', solver='ompl'))
+    prepared = run_weigh_transfer(node, dict(job), scene_override=node.route_scene(), plan_only=True)
+    report = prepared['solution'][2]
+    report['_continuous_paths'] = {
+        waypoint: dict(targets=[waypoint, destination],
+                       trajectory=NS(name=destination+'-via-home', joint_trajectory=JointTrajectory()))
+        for waypoint, destination in [('home_transit', 'table_carry'), ('table_home_transit', 'carry')]}
+    node.prepared_continuations = {continuation_key(job): prepared}
+    run_weigh_transfer(node, job)
+    motions = [v for k, v in case.events if k == 'move']
+    assert 'table_carry-via-home' in motions
+    assert motions[motions.index('table_lift'):] == ['table_lift', 'carry-via-home', 'hover', 'place', 'retreat', 'home']
+    assert [v for k, v in case.events if k == 'gripper'] == [True, False, True, False, True]
+
+
+@pytest.mark.parametrize('side,axis', [('left', 'x'), ('left', 'y'), ('right', 'x'), ('right', 'y')])
+def test_table_regrasp_uses_one_plan_and_two_distinct_attachments(runtime, monkeypatch, side, axis):
+    monkeypatch.setattr('table_regrasp.TABLE_PLACE_TCP_Z_CORRECTION_M', -.010)
+    from mtc_continuation import continuation_key
+    import graspnet_mtc_pick
+    case = table_case(runtime, side, axis)
+    job = case.job
+    prepared = run_weigh_transfer(case.node, dict(job), scene_override=case.node.route_scene(), plan_only=True)
+    assert not case.events
+    case.node.prepared_continuations = {continuation_key(job): prepared}
+    monkeypatch.setattr(graspnet_mtc_pick, 'plan_segments', lambda *a, **kw: pytest.fail('Replanned'))
+    job.pop('printer_yaw_rad')
+    run_weigh_transfer(case.node, job)
+    assert job['home_reached'] and job['specimen_state'] == 'on_utm' and job['measurement_state'] == 'unavailable'
+    assert len(case.attached) == 2 and len(case.released) == 3
+    assert [v for k, v in case.events if k == 'gripper'] == [True, False, True, False, True]
+    plan = prepared['placements'][0]
+    assert plan['table_tcp_z_correction_m'] == pytest.approx(-.010)
+    assert plan['utm_tcp_z_correction_m'] == 0.
+    table_release = plan['table']['final']
+    nominal = plan['table']['object_final'] @ np.linalg.inv(
+        np.linalg.inv(plan['scale']['regrasp']) @ plan['scale']['object_settled'])
+    np.testing.assert_allclose(table_release[:3, 3] - nominal[:3, 3], [0., 0., -.010], atol=1e-9)
+    np.testing.assert_allclose(plan['table']['pre'][:3, 3] - nominal[:3, 3], [0., 0., .055], atol=1e-9)
+    np.testing.assert_allclose(table_release @ plan['regrasp_relative'],
+                               plan['table']['object_final'], atol=1e-9)
+    np.testing.assert_allclose(case.planned['candidates'][0]['scale_regrasp_pose']['position'],
+                               (plan['scale']['regrasp'] @ plan['regrasp_relative'])[:3, 3], atol=1e-9)
+    for attachment, field in zip(case.attached, ('regrasp_relative', 'table_relative')):
+        obj = attachment.object
+        np.testing.assert_allclose(matrix(obj.pose) @ matrix(obj.primitive_poses[0]), plan[field], atol=1e-8)
+    for scene, support in zip(case.released, ('scale', 'table', 'utm')):
+        obj = scene.world.collision_objects[-1]
+        np.testing.assert_allclose(matrix(obj.pose) @ matrix(obj.primitive_poses[0]),
+                                   plan[support]['object_settled'], atol=1.1e-5)
+
+
+@pytest.mark.parametrize('side,axis', [('left', 'x'), ('left', 'y'), ('right', 'x'), ('right', 'y')])
+def test_table_tcp_trim_is_the_same_after_measurement_and_on_fallback(runtime, side, axis):
+    from table_regrasp import measured_table_setdown
+    case = table_case(runtime, side, axis)
+    prepared = run_weigh_transfer(case.node, dict(case.job), scene_override=case.node.route_scene(), plan_only=True)
+    plan = prepared['placements'][0]
+    assert plan['table_tcp_z_correction_m'] == pytest.approx(-.002)
+    closed = plan['scale']['regrasp'].copy()
+    zero = dict(plan, table_tcp_z_correction_m=0.)
+    _, nominal = measured_table_setdown(zero, closed)
+    np.testing.assert_allclose(plan['table']['final'][:3, 3] - nominal[:3, 3], [0, 0, -.002], atol=1e-9)
+    np.testing.assert_allclose(plan['table']['pre'][:3, 3] - nominal[:3, 3], [0, 0, .055], atol=1e-9)
+    closed[:3, 3] += [.002, -.001, .003]
+    _, baseline = measured_table_setdown(zero, closed)
+    relative, release = measured_table_setdown(plan, closed)
+    np.testing.assert_allclose(release[:3, 3] - baseline[:3, 3], [0, 0, -.002], atol=1e-9)
+    np.testing.assert_allclose(release @ relative, plan['table']['object_final'], atol=1e-9)
+    assert plan['utm_tcp_z_correction_m'] == 0.
+
+
+@pytest.mark.parametrize('side,axis,dz', [('left', 'x', -.0052), ('right', 'y', .002),
+                                          ('right', 'x', -.003), ('left', 'y', 0.)])
+def test_table_handoff_uses_post_close_fk_and_preserves_solved_route(runtime, monkeypatch, side, axis, dz):
+    monkeypatch.setattr('table_regrasp.TABLE_PLACE_TCP_Z_CORRECTION_M', 0.)
+    from mtc_continuation import continuation_key
+    from rebot_vr_mock.point_place import TOUCHDOWN_MARGIN_M
+    from table_setdown import TableSetdown
+    from threading import Event
+
+    case = table_case(runtime, side, axis)
+    node, job = case.node, case.job
+    prepared = run_weigh_transfer(node, dict(job), scene_override=node.route_scene(), plan_only=True)
+    node.prepared_continuations = {continuation_key(job): prepared}
+    monkeypatch.setattr('graspnet_mtc_pick.plan_segments', lambda *a, **kw: pytest.fail('Replanned'))
+    plan = prepared['placements'][0]
+    assert plan['table_tcp_z_correction_m'] == 0.
+    pan = plan['scale']
+    release = pan['final'].copy()
+    release[:2, 3] += [.001, -.002]
+    close = release.copy()
+    close[2, 3] += dz
+    joints = {f'{side}_joint{i}': 0. for i in range(1, 7)}
+    node.model = object()
+    node.pick_check = lambda: ({'timestamp': 3.}, dict(joints, **{side+'_joint1': 1.}))
+    def fk(model, q):
+        return {side+'_tcp': close if q[side+'_joint1'] else release}
+    monkeypatch.setattr('rebot_vr_mock.grasp_geometry.fk', fk)
+    ready = Event()
+    measured = {}
+    def paths(node, route, released, attachment, q, final, scaling):
+        assert q[side+'_joint1'] == 1. and scaling == (.1, .1)
+        obj = attachment.object
+        measured.update(relative=matrix(obj.pose) @ matrix(obj.primitive_poses[0]), final=final)
+        return (NS(name='corrected_down', joint_trajectory=JointTrajectory()),
+                NS(name='corrected_up', joint_trajectory=JointTrajectory()), .02)
+    monkeypatch.setattr('table_setdown.setdown_paths', paths)
+    prepare = TableSetdown.prepare
+    def observe(self, *args):
+        prepare(self, *args)
+        self.future.add_done_callback(lambda _: ready.set())
+    monkeypatch.setattr(TableSetdown, 'prepare', observe)
+    original_move = node.pick_run_trajectory
+    def move(path, **kwargs):
+        original_move(path, **kwargs)
+        if path.name == 'table_carry':
+            assert ready.wait(1.)
+        # The pre-close feedback deliberately lacks the closure offset.
+        return {'timestamp': 2.}, joints
+    node.pick_run_trajectory = move
+    run_weigh_transfer(node, job)
+    assert job['home_reached'] and job['table_setdown_compute_s'] == .02
+    assert job['table_setdown_delta_mm'] == pytest.approx([0., 0., dz * 1000], abs=1e-8)
+    actions = [name for op, name in case.events if op == 'move']
+    expected = prepared['solution'][2]['arm_stages']
+    assert actions == [{'table_place': 'corrected_down', 'table_retreat': 'corrected_up'}.get(x, x)
+                       for x in expected]
+    placed = measured['final'] @ measured['relative']
+    np.testing.assert_allclose(placed, plan['table']['object_final'], atol=1e-9)
+    assert placed[2, 3] - plan['dimensions'][2] / 2 == pytest.approx(TOUCHDOWN_MARGIN_M)
+    box = case.attached[1].object
+    np.testing.assert_allclose(matrix(box.pose) @ matrix(box.primitive_poses[0]), plan['table_relative'], atol=1e-9)
+    np.testing.assert_allclose(plan['scale']['regrasp'] @ plan['regrasp_relative'], pan['object_settled'], atol=1e-9)
+
+
+@pytest.mark.parametrize('side,axis', [('left', 'x'), ('left', 'y'), ('right', 'x'), ('right', 'y')])
+@pytest.mark.parametrize('outcome', ['late', 'failed'])
+def test_table_update_falls_back_to_both_original_segments(runtime, monkeypatch, side, axis, outcome):
+    from concurrent.futures import Future
+    from mtc_continuation import continuation_key
+    from table_setdown import TableSetdown
+
+    case = table_case(runtime, side, axis)
+    node, job = case.node, case.job
+    solved = run_weigh_transfer(node, dict(job), scene_override=node.route_scene(), plan_only=True)
+    node.prepared_continuations = {continuation_key(job): solved}
+    monkeypatch.setattr('graspnet_mtc_pick.plan_segments', lambda *a, **kw: pytest.fail('Replanned'))
+    pending = Future()
+    if outcome == 'failed':
+        pending.set_exception(RuntimeError('Cartesian service unavailable'))
+    def prepare(self, released, attachment):
+        # Reproduce a negative FK gap estimate at the original endpoint.
+        final = self.placement['table']['final']
+        self.final = final.copy()
+        self.final[2, 3] += .002
+        self.placement['regrasp_relative'] = np.linalg.solve(self.final, self.placement['table']['object_final'])
+        self.future = pending
+    monkeypatch.setattr(TableSetdown, 'prepare', prepare)
+    logs = []
+    node.log = lambda event, **data: logs.append((event, data))
+    move = node.pick_run_trajectory
+    def execute(path, **kwargs):
+        if path.name == 'table_place' and outcome == 'late':
+            pending.set_result((object(), object(), .01))
+        move(path, **kwargs)
+    node.pick_run_trajectory = execute
+    run_weigh_transfer(node, job)
+    assert [value for kind, value in case.events if kind == 'move'] == solved['solution'][2]['arm_stages']
+    assert job['home_reached'] and job['specimen_state'] == 'on_utm'
+    assert 'table_setdown_delta_mm' not in job
+    assert [v['bottom_gap_mm'] for k, v in logs if k == 'MTC_TABLE_FEEDBACK_FALLBACK'] == pytest.approx([-1.5])
 
 
 def test_release_preview_reuses_static_scene_without_ros_fetch_or_mutating_input(runtime):
@@ -353,3 +649,58 @@ def test_connected_search_has_fallback_ik_seed_and_altitude(runtime, side):
         heights.add(round(c['scale_carry']['position'][2]-c['scale_place']['position'][2],3))
     assert heights=={.033,.055}
     assert not case.events
+
+
+@pytest.mark.parametrize('side',['left','right'])
+@pytest.mark.parametrize('handoff',['none','armed','late','stopped'])
+def test_bed_route_uses_measured_attachment_and_no_scale_or_replan(runtime, monkeypatch, side, handoff):
+    from rebot_tasks.mtc_spec import HELD_PLACE_STEPS
+    from mtc_continuation import continuation_key
+
+    data = runtime(side)
+    job, node = data.job, data.node
+    job.update(run_id='this-run', node_id='bed', destination='printer_'+side, source='held')
+    bed = Region(.84, .23 if side=='left' else -.23, .12, .256, surface=job['destination'], z=.105, depth=.256)
+    old=node.read_search_surface
+    node.read_search_surface=lambda name:(bed,1) if name==bed.surface else old(name)
+    node.make_scale_reader=lambda:pytest.fail('Reset must not open a scale session')
+    steps=[dict(id=f'p{i}',name=step[0],**(dict(action=step[0]) if len(step)==1 else
+           dict(target=step[0],solver=step[1]))) for i,step in enumerate(HELD_PLACE_STEPS)]
+    job['mtc'].update(grasp_profile='held_place',placement_radius_mm=30)
+    job['mtc']['branches'][0]['stages']=steps
+    prepared=run_weigh_transfer(node,dict(job),scene_override=node.route_scene(),plan_only=True)
+    assert not data.events
+    node.prepared_continuations={continuation_key(job):prepared}
+    monkeypatch.setattr('graspnet_mtc_pick.plan_segments',lambda *args,**kwargs:pytest.fail('Unexpected replan'))
+    # Resolve the branch deterministically without touching the live console.
+    import threading
+    solved = threading.Event()
+    view = dict(frame='ax4lab_printer_'+side+'_fixed')
+    def alternative(owner, run_id, released, retreat):
+        assert run_id == 'this-run' and retreat.name == 'exit'
+        solution = view, [NS(name=k, joint_trajectory=JointTrajectory()) for k in ('view','view-home')]
+        solved.set()
+        return solution if handoff!='none' else None
+    monkeypatch.setattr('mtc_bed_place.plan_camera_return', alternative)
+    def ready(run_id, **options):
+        if handoff=='late' or (handoff=='stopped' and ('move','view') in data.events):
+            return None
+        return view
+    monkeypatch.setattr('mtc_bed_place.next_view', ready)
+    original = node.pick_run_trajectory
+    def move(path, *, for_capture=False, **options):
+        if path.name == 'retreat':
+            assert solved.wait(1)
+        assert for_capture == (path.name == 'view')
+        return original(path, **options)
+    node.pick_run_trajectory=move
+    run_weigh_transfer(node,job)
+    assert job['home_reached']==(handoff!='armed') and job['specimen_state']=='on_bed' and not job['held']
+    assert 'weight_g' not in job and len(data.released)==1
+    point=job['bed_point_m']
+    assert 0 < np.linalg.norm(np.subtract(point[:2],[bed.x,bed.y])) <= .030
+    # The shared release scene adds 10 micrometres for coplanar FCL faces.
+    assert point[2]==bed.z and np.allclose(node.specimen_world[:3,3],np.add(point,[0,0,.02001]))
+    assert [e for e in data.events if e[0]=='gripper']==[('gripper',True)]
+    finish = {'armed':['view'], 'stopped':['view','view-home']}.get(handoff,['home'])
+    assert [e[1] for e in data.events if e[0]=='move']==['carry','hover','place','retreat','exit',*finish]

@@ -6,6 +6,21 @@ from rebot_vr_mock.model import build_model
 
 VENDOR = Path(__file__).parents[1]/'src/rebot_vr_mock/vendor'
 
+def test_proposal_spheres_cover_all_wrist_housing_corners():
+    from itertools import product
+    from curobo_worker import camera_box_spheres
+    from scipy.spatial.transform import Rotation
+    root=E.fromstring(build_model(VENDOR)[0])
+    for side in ('left','right'):
+        col=root.find(f"link[@name='{side}_camera_link']/collision")
+        half=np.fromstring(col.find('geometry/box').get('size'),sep=' ')/2
+        pos=np.fromstring(col.find('origin').get('xyz'),sep=' ')
+        rot=Rotation.from_euler('xyz',[.3,.4,-1.]).as_matrix()
+        spheres=camera_box_spheres(half,rot,pos)
+        for local in product(*zip(-half,half)):
+            p=rot@local+pos
+            assert any(np.linalg.norm(p-s['center']) <= s['radius']+1e-10 for s in spheres)
+
 def test_both_camera_optical_chains_and_meshes_exist():
     root=E.fromstring(build_model(VENDOR)[0])
     for side in ('left','right'):

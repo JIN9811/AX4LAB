@@ -39,6 +39,7 @@ private:
   QLabel* request_status_;
   rclcpp::Client<SetBool>::SharedPtr torque_client_;
   rclcpp::Client<Trigger>::SharedPtr reset_client_;
+  rclcpp::Client<Trigger>::SharedPtr hold_reset_client_;
   rclcpp::Client<Trigger>::SharedPtr rearm_client_;
   rclcpp::Client<Trigger>::SharedPtr operator_rearm_client_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr subscription_;
@@ -46,6 +47,9 @@ private:
   double acknowledged_at_ = 0.0;
   bool waiting_rearm_ = false;
   bool torque_enabled_ = false;
+  bool feedback_reset_available_ = false;
+  bool isolated_reset_available_ = false;
+  bool partial_reset_available_ = false;
   QString unconfirmed_;
   QString enable_issue_;
   bool arm_released_ = false;

@@ -389,6 +389,7 @@ def install_printer_readiness(app: FastAPI, services):
             "autoejection_status": autoejection.get("status", "unknown"),
             "post_print_action": autoejection.get("post_print_action"),
             "ejection_bed_c": autoejection.get("ejection_bed_c"),
+            "monitored_park": autoejection.get("monitored_park", False),
             "autoejection_handoff": autoejection_handoff,
             "autoejection_consumer_readiness": consumer_readiness,
             "bed_clear": bed_clear,

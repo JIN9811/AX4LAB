@@ -9,7 +9,8 @@ from rebot_vr_mock.grasp_search import Region
 
 
 @pytest.mark.parametrize('side', ['left', 'right'])
-def test_recorded_printer_depth_tail_does_not_inflate_utm_footprint(side):
+@pytest.mark.parametrize('axis', [None, 'x', 'y'])
+def test_recorded_printer_depth_tail_does_not_inflate_utm_footprint(side, axis):
     from rebot_vr_mock.specimen_collision import fit_specimen_box
     from rebot_vr_mock.point_place import placement_targets
     from utm_placement import utm_placement_point
@@ -20,11 +21,12 @@ def test_recorded_printer_depth_tail_does_not_inflate_utm_footprint(side):
     for degrees in (0, 90, 180, 270):
         try:
             supported.append(placement_targets(np.eye(4), box, dimensions,
-                utm_placement_point(support, side), np.deg2rad(degrees), up_face=5, support=support))
+                utm_placement_point(support, side, table_regrasp_axis=axis),
+                np.deg2rad(degrees), up_face=5, support=support))
         except ValueError:
             pass
     # The 21:00 left run rejected all 51 grasps on an inflated 68 x 64 mm
-    # enclosing box, before IK/OMPL. Keep the actual 25 mm offset and margin.
+    # enclosing box, before IK/OMPL. Check both direct and regrasp routes.
     assert supported
     assert .055 < min(dimensions[:2]) < max(dimensions[:2]) < .068
 

@@ -1,11 +1,14 @@
 """Small, allowlisted behavior-tree document format; no executable user scripts."""
 import copy
+import json
 import math
 import re
 import xml.etree.ElementTree as ET
 
-from .mtc_spec import FACE_GRASP_PROFILE, WEIGH_TRANSFER_PROFILE, decode_spec, encode_spec
+from .mtc_spec import FACE_GRASP_PROFILE, HELD_PLACE_PROFILE, WEIGH_TRANSFER_PROFILE, decode_spec, encode_spec
 from .mtc_task import decode_graph, encode_graph
+from .contact import (CONTACT_TYPES, DEFAULTS as CONTACT_DEFAULTS, OPTIONAL as CONTACT_OPTIONAL, RATE_KEYS, encode_contact,
+                      decode_contact, validate_contact, match_overlap)
 
 ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')
 GROUPS = ['left_arm', 'right_arm', 'both_arms']
@@ -17,12 +20,15 @@ MTC_PRINTER_VISION_BACKENDS = ('graspnet', 'yolo_foundationpose')
 MTC_HELD_HOME = 'held_home'
 MAX_EXECUTION_REVISION = (1 << 63) - 1
 CATALOG = [
+    *[dict(type=k,label=k,category='action',defaults=v) for k,v in CONTACT_DEFAULTS.items()],
     {'type': 'Sequence', 'label': '순서 실행', 'category': 'control', 'defaults': {}},
     {'type': 'Fallback', 'label': '대안 실행', 'category': 'control', 'defaults': {}},
     {'type': 'Repeat', 'label': '반복', 'category': 'decorator', 'defaults': {'mode': 'count', 'count': 2, 'duration_s': 600}},
     {'type': 'Retry', 'label': '실패 시 재시도', 'category': 'decorator', 'defaults': {'attempts': 2}},
     {'type': 'MoveTo', 'label': '저장 자세로 이동', 'category': 'action', 'defaults': {'group': 'both_arms', 'state': '', 'velocity': 0.3, 'acceleration': 0.3, 'gripper_mode': 'preserve'}},
     {'type': 'GraspModel', 'label': '파지 모델 관리', 'category': 'action', 'defaults': {'operation': 'load'}},
+    {'type': 'VLA', 'label': 'VLA', 'category': 'action',
+     'defaults': {'operation': 'load', 'target': 'local', 'model': '', 'task_instruction': '', 'duration_s': 30}},
     {'type': 'GraspDetect', 'label': '파지 후보 검출', 'category': 'action', 'defaults': {'group': 'left_arm'}},
     {'type': 'MtcMerge', 'label': '양팔 경로 병합 계획', 'category': 'action', 'defaults': {'left_state': '', 'right_state': '', 'velocity': 0.1, 'acceleration': 0.1}},
     {'type': 'MtcTransfer', 'label': 'MTC 시편 이송', 'category': 'action', 'defaults': {'arm': 'auto', 'source': 'table', 'destination': 'utm_platen', 'operation': 'plan'}},
@@ -30,6 +36,7 @@ CATALOG = [
     {'type': 'GraspCandidate', 'label': '파지 후보에 접근', 'category': 'action', 'defaults': {'group': 'left_arm', 'mode': 'plan', 'strategy': 'selected', 'velocity': 0.1, 'acceleration': 0.1}},
     {'type': 'ReplayTrajectory', 'label': '녹화 경로 재생', 'category': 'action', 'defaults': {'trajectory': '', 'speed': 1.0}},
     {'type': 'Gripper', 'label': '집게 여닫기', 'category': 'action', 'defaults': {'arm': 'left', 'command': 'open'}},
+    {'type': 'CallTask', 'label': 'Call Task', 'category': 'action', 'defaults': {'task_id': ''}},
     {'type': 'Wait', 'label': '대기', 'category': 'action', 'defaults': {'seconds': 1}},
 ]
 DEFAULTS = {n['type']: n['defaults'] for n in CATALOG}
@@ -58,6 +65,20 @@ def _number(value, low, high, name, integer=False, exclusive=False):
         raise InvalidTask(f'{name} must be {"an integer " if integer else ""}between {low} and {high}.')
 
 
+def validate_vla(params):
+    if not isinstance(params, dict) or params.keys() != DEFAULTS['VLA'].keys():
+        raise InvalidTask('Invalid VLA fields.')
+    op = params['operation']
+    if op not in ('load', 'play', 'load_play', 'unload'):
+        raise InvalidTask('Invalid VLA operation.')
+    valid_id(params['target'])
+    _text(params['model'], 1024, 'model', True)
+    if op in ('load', 'load_play') and params['target'] == 'local' and not params['model'].strip():
+        raise InvalidTask('Choose a VLA checkpoint.')
+    _text(params['task_instruction'], 2000, 'Task Instruction', op not in ('play', 'load_play'))
+    _number(params['duration_s'], 0, 86400, 'duration_s')
+
+
 def validate(task):
     if not isinstance(task, dict) or set(task) - {'schema_version', 'id', 'name', 'description', 'root', 'layout'}:
         raise InvalidTask('Unknown task fields.')
@@ -81,6 +102,10 @@ def validate(task):
         if kind == 'MoveTo':
             allowed.add('payload')
             required.discard('gripper_mode')
+        elif kind in CONTACT_TYPES:
+            allowed.update(CONTACT_OPTIONAL[kind])
+            # validate_contact enforces exactly one speed mode.
+            required.difference_update(RATE_KEYS)
         elif kind == 'GraspCandidate':
             required.difference_update(('mode', 'strategy'))
         elif kind == 'MtcTransfer':
@@ -97,11 +122,19 @@ def validate(task):
             if len(children) != 1: raise InvalidTask('Decorator nodes require exactly one child.', nid)
         elif children: raise InvalidTask('Action nodes cannot have children.', nid)
         try:
-            if kind == 'Repeat':
+            if kind in CONTACT_TYPES:
+                validate_contact(kind, params)
+            elif kind == 'Repeat':
                 if params['mode'] not in ('count', 'duration'): raise InvalidTask('Invalid repeat mode.')
                 _number(params['count'], 1, 10000, 'count', True)
                 _number(params['duration_s'], .1, 86400, 'duration_s')
             elif kind == 'Retry': _number(params['attempts'], 1, 100, 'attempts', True)
+            elif kind == 'CallTask':
+                if not params['task_id']:
+                    raise InvalidTask('Choose a saved task to call.')
+                if valid_id(params['task_id']) == task['id']:
+                    raise InvalidTask('A task cannot call itself.')
+            elif kind == 'VLA': validate_vla(params)
             elif kind == 'Wait': _number(params['seconds'], 0, 3600, 'seconds')
             elif kind == 'GraspModel':
                 if params['operation'] not in ('load', 'unload'):
@@ -115,6 +148,11 @@ def validate(task):
                     raise InvalidTask('Invalid grasp candidate strategy.')
             elif kind == 'MtcTransfer':
                 arm, source, destination = params['arm'], params['source'], params['destination']
+                if isinstance(params.get('mtc'), dict) and 'during_grasp' in params['mtc']:
+                    match_overlap(params,params['mtc']['during_grasp'])
+                if (isinstance(params.get('mtc'), dict) and 'start_from_home' in params['mtc']
+                        and (source not in MTC_PRINTERS or destination != MTC_HELD_HOME)):
+                    raise InvalidTask('Start from HOME is available for printer pickup only.')
                 if source not in (*MTC_TRANSFER_ZONES, 'held') or destination not in (*MTC_TRANSFER_ZONES, MTC_HELD_HOME):
                     raise InvalidTask('Invalid specimen transfer zone.')
                 if source == destination:
@@ -126,7 +164,10 @@ def validate(task):
                 if params['operation'] not in ('plan', 'run'):
                     raise InvalidTask('Specimen transfer operation must be plan or run.')
                 weigh_transfer = params.get('mtc', {}).get('grasp_profile') == WEIGH_TRANSFER_PROFILE
-                if source == 'held' or weigh_transfer:
+                if params.get('mtc', {}).get('grasp_profile') == HELD_PLACE_PROFILE:
+                    if source != 'held' or arm not in ARMS or destination != 'printer_' + arm:
+                        raise InvalidTask('Bed placement requires a held specimen and the selected arm’s printer.')
+                elif source == 'held' or weigh_transfer:
                     if not (weigh_transfer and source == 'held' and destination == 'utm_platen'
                             and arm in ('left', 'right')):
                         raise InvalidTask('Weigh transfer requires held → UTM with an explicit arm.')
@@ -233,8 +274,8 @@ def mtc_plan_types(task):
         kind = node['type']
         if kind == 'MtcTask':
             return {kind} if node['params'].get('operation', 'plan') == 'plan' else None
-        if kind in ('MtcTransfer', 'MtcPrinterPick'):
-            return {kind} if node['params']['operation'] == 'plan' else None
+        if kind in ('MtcTransfer', 'MtcPrinterPick', *CONTACT_TYPES):
+            return {'MtcTransfer' if kind in CONTACT_TYPES else kind} if node['params']['operation'] == 'plan' else None
         if kind == 'Wait':
             return set()
         if kind in ('Sequence', 'Fallback', 'Repeat', 'Retry'):
@@ -259,8 +300,20 @@ def to_xml(task, *, execution_revision=None, require_mtc_path=False):
     tree = ET.SubElement(root, 'BehaviorTree', {'ID': task['id']})
     def node_xml(node, parent):
         kind, p = node['type'], node['params']
+        if kind == 'CallTask' and execution_revision is not None:
+            raise InvalidTask('Resolve saved task calls before execution.', node['id'])
         attrs = {'name': node['id']}
-        if kind == 'Repeat':
+        if kind in CONTACT_TYPES:
+            tag=kind
+            attrs.update(arm=p['arm'], source=p['frame'], destination=kind, operation=p['operation'],
+                         mtc_spec=encode_contact(kind,p))
+            if execution_revision is not None:
+                attrs.update(task_id=task['id'], revision=str(execution_revision))
+        elif kind == 'VLA':
+            # Keep arbitrary prompts out of BT.CPP's blackboard syntax.
+            tag = kind
+            attrs['vla_spec'] = json.dumps(p, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode().hex()
+        elif kind == 'Repeat':
             tag = 'Repeat' if p['mode'] == 'count' else 'RepeatFor'
             attrs.update({'num_cycles': str(p['count'])} if tag == 'Repeat' else {'seconds': str(p['duration_s'])})
         elif kind == 'Retry': tag = 'RetryUntilSuccessful'; attrs['num_attempts'] = str(p['attempts'])
@@ -320,6 +373,10 @@ def from_xml(content):
             if tag == 'Repeat':
                 if set(attrs) != {'num_cycles'}: raise ValueError()
                 p.update(mode='count', count=int(attrs['num_cycles']))
+            elif kind == 'VLA':
+                if set(attrs) != {'vla_spec'}: raise ValueError()
+                p = json.loads(bytes.fromhex(attrs['vla_spec']).decode())
+                validate_vla(p)
             elif tag == 'RepeatFor':
                 if set(attrs) != {'seconds'}: raise ValueError()
                 p.update(mode='duration', duration_s=float(attrs['seconds']))
@@ -333,6 +390,16 @@ def from_xml(content):
                 elif kind == 'GraspCandidate':
                     attrs.setdefault('mode', 'plan')
                     attrs.setdefault('strategy', 'selected')
+                elif kind in CONTACT_TYPES:
+                    mode,params=decode_contact(attrs.pop('mtc_spec',None))
+                    if 'revision' in attrs:
+                        if attrs.pop('task_id',None)!=tid or not 1<=int(attrs.pop('revision'))<=MAX_EXECUTION_REVISION:
+                            raise ValueError()
+                    if mode!=kind or attrs!=dict(arm=params['arm'],operation=params['operation'],
+                                                source=params['frame'],destination=mode):
+                        raise ValueError()
+                    # Contact payloads have already been decoded and type checked.
+                    p = attrs = params
                 elif kind in ('MtcTransfer', 'MtcPrinterPick'):
                     if kind == 'MtcTransfer' and 'vision_backend' in attrs:
                         p['vision_backend'] = 'graspnet'
@@ -352,7 +419,8 @@ def from_xml(content):
                         attrs.setdefault(key, str(p[key]))
                     attrs['mtc_task'] = decode_graph(attrs.pop('mtc_task_spec', None))
                 if set(attrs) != set(p): raise ValueError()
-                for key in p: p[key] = float(attrs[key]) if isinstance(p[key], (int, float)) else attrs[key]
+                if kind not in CONTACT_TYPES:
+                    for key in p: p[key] = float(attrs[key]) if isinstance(p[key], (int, float)) else attrs[key]
         except (ValueError, TypeError): raise InvalidTask('Invalid XML ports.', nid)
         return {'id': nid, 'type': kind, 'label': kind, 'params': p, 'children': [parse(c, depth + 1) for c in element]}
     result = {'schema_version': 1, 'id': tid, 'name': tid, 'description': '', 'root': parse(tree[0], 1), 'layout': {}}

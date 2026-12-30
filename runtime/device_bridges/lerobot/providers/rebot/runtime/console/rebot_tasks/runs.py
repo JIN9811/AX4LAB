@@ -6,7 +6,9 @@ import threading
 import uuid
 from .model import first_specimen_use, mtc_plan_types, to_xml, valid_id
 from .store import Conflict, atomic_json, now
+from .task_calls import call_revisions, has_calls, nodes
 from . import scene_review, return_review, platen_review, observation_review
+from . import vla
 from .run_evidence import measurements, research_context
 
 TERMINAL = {'SUCCEEDED', 'FAILED', 'CANCELED'}
@@ -47,7 +49,7 @@ class RunController:
             elif proof := observation_review.next_proof(self.store.path, self.runs, run):
                 result[observation_review.NEXT_PROOF] = proof
             return result
-    def _public(self, run): return copy.deepcopy({k: v for k, v in run.items() if k not in ('snapshot', observation_review.NEXT_PROOF)})
+    def _public(self, run): return copy.deepcopy({k: v for k, v in run.items() if k not in ('snapshot', 'call_owners', observation_review.NEXT_PROOF)})
     def list(self):
         with self.lock: return [self._public(r) for r in sorted(self.runs.values(), key=lambda r: r['started_at'], reverse=True)[:100]]
     def current(self):
@@ -59,7 +61,7 @@ class RunController:
             if any(run['task_id'] == task_id and run['status'] not in TERMINAL for run in self.runs.values()):
                 raise Conflict('Finish or resolve this task\'s current run before changing its archive status or deleting it.')
             return getattr(self.store, action)(task_id, revision)
-    def start(self, task_id, revision, mode, research=None, *, empty_pick=None, scene_retry=None):
+    def start(self, task_id, revision, mode, research=None, *, empty_pick=None, scene_retry=None, expected_calls=None):
         context = research_context(research)
         if empty_pick is not None and research is not None:
             raise Conflict('Research runs cannot clear an attached payload.')
@@ -88,9 +90,13 @@ class RunController:
                 raise Conflict('Stop or cancel trajectory recording before execution.')
             health = self.runtime.health()
             if mode not in ('simulation', 'planning') or mode != health.get('mode'): raise Conflict('Execution mode changed. Reload runtime status.')
-            saved = self.store.get(task_id)
+            saved, calls = self.store.get(task_id), []
+            if has_calls(saved['task']):
+                saved, calls = self.store.execution_snapshot(task_id)
             if type(revision) is not int or saved['revision'] != revision: raise Conflict('Task changed. Save or reload it before running.')
             if saved.get('archived_at'): raise Conflict('Restore the archived task before running.')
+            if expected_calls is not None and expected_calls != call_revisions(calls):
+                raise Conflict('A called task changed. Review its new revision before running.')
             if source and (saved['task'] != source['snapshot'] or health.get('attachment')
                     or health.get('busy') is not False or health.get('recovery_required') is not False
                     or (health.get('execution_recovery') or {}).get('state') != 'ready'):
@@ -121,6 +127,7 @@ class RunController:
                 message = next((msg for msg in blocked if msg), None) or health.get('message')
                 raise Conflict(message or 'Runtime is not ready.')
             arm = first_specimen_use(saved['task']['root']) if mode == 'planning' and not plan_only else None
+            prepared = False
             if empty_pick is not None:
                 if (arm not in ('left','right','auto') or not isinstance(empty_pick,str)
                         or not empty_pick or empty_pick != health.get('attachment')
@@ -129,12 +136,25 @@ class RunController:
                         or health.get('execution_recovery',{}).get('state','ready') != 'ready'):
                     raise Conflict('Empty-hand run requires the current attachment on the pickup arm.')
                 self.runtime.prepare_pick(empty_pick)
+                prepared = True
             elif arm:
                 prepare = getattr(self.runtime, 'prepare_pick', None)
                 if prepare is not None:
                     prepare()
+                    prepared = True
             ident = uuid.uuid4().hex
             run = {'id': ident, 'task_id': task_id, 'task_name': saved['task']['name'], 'revision': revision, 'mode': mode, 'status': 'STARTING', 'started_at': now(), 'finished_at': None, 'error': '', 'node_states': {}, 'events': [], 'xml_sha256': hashlib.sha256(xml.encode()).hexdigest(), 'snapshot': copy.deepcopy(saved['task'])}
+            if prepared:
+                # The existing preparation service returned successfully, before dispatch.
+                run['events'].append({'seq': 1, 'time': run['started_at'], 'node_id': '',
+                                      'status': 'SUCCESS', 'message': 'Task specimen reset before pickup.'})
+            if calls:
+                run['calls'] = calls
+                # Keep the real execution ID for evidence and link child events to a visible block.
+                by_id = {node['id']: node for node in nodes(saved['task']['root'])}
+                run['call_owners'] = {child['id']: c['owner_id'] for c in calls
+                                      if c['node_id'] == c['owner_id']
+                                      for child in nodes(by_id[c['node_id']])}
             if context:
                 run['research'] = context
             if source:
@@ -176,6 +196,15 @@ class RunController:
                 self._observe_pause(run, event.get('status'), event.get('pause_revision'))
                 return
             status, nid = str(event.get('status', '')), str(event.get('node_id', ''))
+            if event.get('event') == 'vla' and status == 'RUNNING':
+                playback = json.loads(event['message'])
+                if (playback.get('run_id') != ident or playback.get('node_id') != nid
+                        or self.active != ident or run['status'] not in ('STARTING', 'RUNNING')):
+                    return
+                run['vla'] = {k: playback[k] for k in ('node_id', 'play_id', 'task_instruction')}
+                event = {**event, 'message': 'VLA playing: ' + playback['task_instruction']}
+            if status in ('IDLE', 'SUCCESS', 'FAILURE') and run.get('vla', {}).get('node_id') == nid:
+                run.pop('vla', None)
             if nid and status in ('IDLE', 'RUNNING', 'SUCCESS', 'FAILURE', 'SKIPPED'):
                 # Keep the last outcome visible when BT.CPP resets a finished node.
                 if status != 'IDLE' or run['node_states'].get(nid) not in ('SUCCESS', 'FAILURE', 'SKIPPED'):
@@ -183,6 +212,9 @@ class RunController:
             if status in ('SUCCESS', 'FAILURE') and event.get('message'):
                 self._capture_measurement(run)
             run['events'].append({'seq': (run['events'][-1]['seq'] + 1) if run['events'] else 1, 'time': now(), 'node_id': nid, 'status': status, 'message': str(event.get('message', ''))[:2000]})
+            owner = run.get('call_owners', {}).get(nid)
+            if owner:
+                run['events'][-1]['call_node_id'] = owner
             evidence = event.get('motion_outcome')
             if (status == 'FAILURE' and nid and isinstance(evidence, dict)
                     and evidence.get('phase') in ('view_not_sent', 'pickup_not_accepted', 'empty_home',
@@ -195,6 +227,30 @@ class RunController:
             # Topic delivery may trail the action result; retain that final evidence.
             if run['status'] in TERMINAL: self._save(run)
             # Otherwise persist at state transitions, not every ROS tick.
+    def change_instruction(self, ident, data):
+        valid_id(ident)
+        if set(data) != {'node_id', 'play_id', 'task_instruction'}:
+            raise ValueError('Expected node_id, play_id and task_instruction.')
+        with self.lock:
+            run = self.runs.get(ident)
+            active = run.get('vla') if run else None
+            if (not active or self.active != ident or run['status'] != 'RUNNING'
+                    or any(active[k] != data[k] for k in ('node_id','play_id'))):
+                raise Conflict('This VLA playback is no longer active.')
+        # Do not hold the run lock during I/O: cancel must remain responsive.
+        try:
+            ack = vla.request(self.store.path, dict(data, command='instruction', run_id=ident))
+        except (OSError, ValueError) as exc:
+            raise Conflict(str(exc)) from exc
+        with self.lock:
+            if run.get('vla') is not active or ack.get('state') != 'applied':
+                raise Conflict('Playback changed while sending the instruction.')
+            active['task_instruction'] = ack['task_instruction']
+            self._event(ident, dict(status='RUNNING', node_id=data['node_id'],
+                                    message='Task Instruction: ' + ack['task_instruction']))
+            self._save(run)
+            return dict(active)
+
     def _observe_pause(self, run, state, revision):
         if (run['status'] not in ('STARTING', 'RUNNING') or state not in PAUSE_STATES
                 or type(revision) is not int or revision <= run.get('pause_revision', 0)):
@@ -220,6 +276,7 @@ class RunController:
             self._capture_measurement(run)
             run['message'] = str(message)[:4000]
             if run['status'] in TERMINAL:
+                run.pop('vla', None)
                 run['finished_at'] = now()
                 if self.active == ident: self.active = None
             self._save(run)

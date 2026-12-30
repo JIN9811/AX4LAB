@@ -74,6 +74,19 @@ class RSStatus:
         return dict(motor_model=model,speed_rad_s=(speed/0x7fff-1.)*vmax,
                     torque_nm=(torque/0x7fff-1.)*tmax)
 
+    def arm_feedback(self, gravity, *, now=None):
+        """Snapshot the six already acknowledged Type 2 frames. Never poll CAN here."""
+        now=time.time() if now is None else now
+        rows=[self.reports.get(i) for i in range(1,7)]
+        if any(not r or r['flags'] or r['mode']!=2 or not 0<=now-r['received']<.1 for r in rows):
+            return None
+        stamps=[r['received'] for r in rows]
+        values=[self.feedback_diagnostics(i,t) for i,t in enumerate(stamps,1)]
+        if not all(values) or len(gravity)!=6 or not all(map(math.isfinite,gravity)):
+            return None
+        return dict(stamp=min(stamps), stamps=stamps, torque_nm=[r['torque_nm'] for r in values],
+                    speed_rad_s=[r['speed_rad_s'] for r in values], gravity_nm=list(gravity))
+
     def latest(self,mid):
         report=getattr(self,'reports',{}).get(mid)
         return dict(report) if report and 0<=time.time()-report['received']<.1 else None

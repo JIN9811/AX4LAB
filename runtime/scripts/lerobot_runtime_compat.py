@@ -1,11 +1,16 @@
 """Version adapters for AX4LAB commands; never opens hardware on import."""
 from importlib import import_module
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 import sys
 
 
 def modern_runtime():
-    return tuple(int(part) for part in version('lerobot').split('.')[:2]) >= (0, 7)
+    try:
+        installed = version('lerobot')
+    except PackageNotFoundError:
+        # The web process can configure an external LeRobot interpreter.
+        return False
+    return tuple(int(part) for part in installed.split('.')[:2]) >= (0, 7)
 
 
 def script_module(workflow):

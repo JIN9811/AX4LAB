@@ -14,17 +14,20 @@ import time
 
 from rebot_vr_mock.grasp_geometry import CAMERA_SERIALS
 from rebot_vr_mock.gripper_coordinates import opening_candidates
+from rebot_vr_mock.gripper_reconnect import released_alias
 from rebot_vr_mock.gripper_width import travel_profile
 from rebot_vr_mock.side_identity import ADAPTER_SERIALS, SIDE_SCHEMA
 
 
 def idle_sample(state, side, now):
     """A native encoder reading, never an absolute opening or control target."""
-    if (state['controller_running'] is not True or state['enabled'] is not False
+    interrupted = (state['enabled'] is False and
+                   state['feedback_errors'].get(side, '').startswith('Gripper encoder turn unresolved'))
+    if (state['controller_running'] is not True
             or state['tracking'].get(side) is not False or state['recovery']['busy'] is not False
             or state.get('local_trajectory') is not False or not 0 <= now-state['timestamp'] < 1.
             or state['side_schema'] != SIDE_SCHEMA or state['adapter_serials'] != ADAPTER_SERIALS
-            or not state['feedback_errors'].get(side, '').startswith('Gripper encoder turn unresolved')):
+            or not (interrupted or released_alias(state, side))):
         return None
     coord = state['gripper_coordinates'][side]
     if (coord['zero_native_rad'], coord['open_travel_rad']) != travel_profile(side):

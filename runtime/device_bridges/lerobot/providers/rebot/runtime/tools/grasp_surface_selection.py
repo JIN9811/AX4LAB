@@ -77,9 +77,25 @@ class SurfaceSelection:
         temporary.write_text(json.dumps(dict(region=region.dump(), manual_region=manual.dump()), indent=2))
         temporary.replace(preference)
 
-    def available_surfaces(self, *, allow_retained_utm=False):
-        from grasp_search_surfaces import load_surfaces
-        return load_surfaces(ROOT, allow_retained_utm=allow_retained_utm)
+    def available_surfaces(self, *, allow_retained_utm=True):
+        from grasp_search_surfaces import PRINTERS, Surface, load_surfaces
+        surfaces = load_surfaces(ROOT, allow_retained_utm=allow_retained_utm)
+        # The tracker can temporarily lose the bed behind a moving arm.
+        # Resolve the same applied collision geometry as a printer pickup.
+        # Keep the tracker itself independent so it can still report occlusion.
+        for name in PRINTERS:
+            if name in surfaces:
+                continue
+            from printer_wrist_bed import _checked_layout, _printer, BED_SIZE, BED_CENTER_Y
+            from grasp_search_surfaces import offset
+            try:
+                layout = _checked_layout(ROOT, name)
+                body, height = _printer(layout, name)
+            except (ValueError, RuntimeError, OSError):
+                continue
+            surfaces[name] = Surface(offset(body, [0., BED_CENTER_Y, height]),
+                                     (BED_SIZE, BED_SIZE), revision=layout['revision'])
+        return surfaces
 
     def read_search_surface(self, name):
         view = getattr(self, 'printer_planning_view', None)
@@ -88,10 +104,9 @@ class SurfaceSelection:
             # pending overhead fit is not an applied scene change.
             view.require_current_surface()
             return view.region, view.revision
-        transfer = getattr(self, 'mtc_transfer', {})
-        retained = (name == 'utm_platen' and transfer.get('busy') is True
-                    and name in (transfer.get('source'), transfer.get('destination')))
-        available = self.available_surfaces(allow_retained_utm=True) if retained else self.available_surfaces()
+        # Resolve the same last applied platen before dispatch, during a
+        # connected solve and on handoff, even between serial samples.
+        available = self.available_surfaces()
         support = available.get(name)
         if support is None:
             raise RuntimeError(f'{name} unavailable in the current workcell')

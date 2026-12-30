@@ -74,7 +74,8 @@ def bed_entities(layout):
             if e['id'] in PRINTERS}
 
 
-def search_surfaces(layout, live, bed_down, table_size, now, unconfirmed=(), *, allow_retained_utm=False):
+def search_surfaces(layout, live, bed_down, table_size, now, unconfirmed=(), *, allow_retained_utm=False,
+                    use_applied_utm=False):
     entities = {e['id']:e for e in layout.get('entities', [])}
     surfaces = {}
     bench = np.array(entities.get('bench', {}).get('world_transform', np.eye(4)), float)
@@ -89,12 +90,16 @@ def search_surfaces(layout, live, bed_down, table_size, now, unconfirmed=(), *, 
     current = layout.get('revision') is not None and 0 <= now - live.get('timestamp',0) < 5
     for name, key, diameter in [('utm_platen','utm',.148), ('scale_pan','scale',.130)]:
         device = live.get(key) or {}
-        if not current or device.get('layout_revision') != layout['revision']:
+        if layout.get('revision') is None or device.get('layout_revision') != layout['revision']:
             continue
-        retained_gap = key == 'utm' and device.get('mode') == 'serial' and (
+        # The worker can retain only the last UTM geometry installed in this
+        # layout. All other telemetry, including scale updates, still expires.
+        if not current and not (use_applied_utm and key == 'utm' and 0 < live.get('timestamp', 0) <= now):
+            continue
+        retained_gap = key == 'utm' and (not current or (device.get('mode') == 'serial' and (
             device.get('serial_connected') is not True
             or ('serial_received_at' in device and not fresh_timestamp(device['serial_received_at'], now))
-        )
+        )))
         if key == 'utm' and (not device.get('applied') or retained_gap and not allow_retained_utm):
             continue
         contacts = device.get('contacts') or {}
@@ -155,7 +160,7 @@ def load_surfaces(root: Path, *, allow_retained_utm=False):
         unconfirmed = tracker.get('unconfirmed_beds', ())
     table = json.loads((root/'src/rebot_vr_mock/config/workcell.json').read_text())['table']
     return search_surfaces(layout, live, {}, (table['depth_m'],table['width_m']), now, unconfirmed,
-                           allow_retained_utm=allow_retained_utm)
+                           allow_retained_utm=allow_retained_utm, use_applied_utm=allow_retained_utm)
 
 
 class BedHeights:

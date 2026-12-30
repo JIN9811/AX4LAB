@@ -1,19 +1,18 @@
-import {treeClipboard,groupTree,pasteTree} from '../selection';
+import {treeClipboard,pasteTree} from '../selection';
 import {useSelection,SelectionBar} from './SelectionTools';
-import {sameNodeView,edgeState} from '../canvasPresentation';
+import {edgeState} from '../canvasPresentation';
 import {memo,useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {ReactFlow,Background,BaseEdge,EdgeLabelRenderer,getSmoothStepPath,Handle,Position,Panel,useUpdateNodeInternals} from '@xyflow/react';
+import {ReactFlow,Background,BaseEdge,EdgeLabelRenderer,getSmoothStepPath,Panel} from '@xyflow/react';
 import {ArrowLeft,Pencil,Route} from 'lucide-react';
-import NodeIcon from './NodeIcon';
+import TaskCard from './TaskCard';
 import CanvasStatus from './CanvasStatus';
 import CanvasControls from './CanvasControls';
 import {executionLabel} from '../editorPresentation';
 import {useLocale} from '../i18n';
 import useCanvasFit from '../useCanvasFit';
 import useTransferGraph from '../useTransferGraph';
-import {MTC_STAGE_STATUS} from '../mtcGraph';
-import {autoLayout,canReparent,capacity,flatten,isWorkerMtc,MTC_TRANSFER_ARMS,nodeSummary,STATUS} from '../model';
-const emptyTrajectories=[];
+import {callTarget,autoLayout,canReparent,flatten,isWorkerMtc,MTC_TRANSFER_ARMS} from '../model';
+const emptyTrajectories=[],emptyTasks=[];
 // Render numbers above all wires, including branches sharing a segment.
 const OrderedEdge=memo(function OrderedEdge({label,style,markerEnd,...points}) {
  const [path,x,y]=getSmoothStepPath(points);
@@ -26,23 +25,8 @@ const OrderedEdge=memo(function OrderedEdge({label,style,markerEnd,...points}) {
 });
 const edgeTypes={ordered:OrderedEdge};
 const nativeEdgeStyle={type:'ordered',markerEnd:{type:'arrowclosed',width:12,height:12,color:'var(--wire)'}};
-const TaskNode=memo(function TaskNode({data,selected}) {
- const {locale,t,displayLabel}=useLocale();const {node,status,root,error,trajectories,stage,targetPosition=Position.Top,sourcePosition=Position.Bottom}=data;
- const updateNodeInternals=useUpdateNodeInternals();
- const hasOutput=data.hasOutput??capacity(node)>0;
- useEffect(()=>{updateNodeInternals(node.id);},[node.id,node.type,root,hasOutput,targetPosition,sourcePosition,updateNodeInternals]);
- const summary=stage?[stage.type,stage.solver].filter(Boolean).join(' · '):nodeSummary(node,locale,trajectories);
- const state=t(MTC_STAGE_STATUS[status]||STATUS[status]||status);
- return <div className={`bt-node ${selected?'selected':''} status-${status.toLowerCase()} ${error?'invalid':''}`}>
-  {!root&&<Handle type="target" position={targetPosition} isConnectable={!stage}/>}
-  <div className="node-heading"><NodeIcon type={node.type}/><strong title={displayLabel(stage?.name||node.label)}>{displayLabel(node.label)}</strong><span className={`state-dot state-${status.toLowerCase()}`} title={state}/></div>
-  <div className="node-detail" title={summary}>{summary}</div>
-  <div className="node-status">{error?t('검증 오류'):state}</div>
-  {(hasOutput||stage)&&<Handle type="source" position={sourcePosition} isConnectable={!stage} style={!hasOutput?{visibility:'hidden'}:undefined}/>}
- </div>;
-},sameNodeView);
-const nodeTypes={task:TaskNode};
-export default function TreeCanvas({task,selected,onSelect,onInspectStage,onMtcEditor,onRevealMtcInspector,onEdit,run,activeRun,revision,dirty,errors,busy,onOpenMtc,trajectories=emptyTrajectories}) {
+const nodeTypes={task:TaskCard};
+export default function TreeCanvas({progress,liveLabel,task,tasks=emptyTasks,selected,onSelect,onAddRow,onInspectStage,onMtcEditor,onRevealMtcInspector,onEdit,run,activeRun,revision,dirty,errors,busy,onOpenMtc,trajectories=emptyTrajectories}) {
  const {locale,t,message,displayLabel}=useLocale();const containerRef=useRef(null);
  const [flow,setFlow]=useState(null);const [zoom,setZoom]=useState(1);const [dragPositions,setDragPositions]=useState({});const [measurements,setMeasurements]=useState({});
  const entries=useMemo(()=>flatten(task.root),[task.root]);const layout=useMemo(()=>autoLayout(task),[task]);
@@ -76,8 +60,8 @@ export default function TreeCanvas({task,selected,onSelect,onInspectStage,onMtcE
     selected:stage===selectedStage,data:{node:{id,type:stage.type,label:stage.name},stage,root,targetPosition,sourcePosition,hasOutput:nativeLayout.outputs.has(id),
      status:current?'RUNNING':stage.solved===true?'PLANNED':'CONFIGURED'}};
   });
-  return entries.map(({node,parent})=>({id:node.id,ariaLabel:displayLabel(node.label),type:'task',width:208,initialHeight:72,measured:measurements[node.id],position:dragPositions[node.id]||task.layout[node.id]||layout[node.id],selected:node.id===selected,data:{node,trajectories,root:!parent,status:run?.node_states?.[node.id]||'IDLE',error:errors?.some(error=>error.node_id===node.id)}}));
- },[displayLabel,stagesVisible,nativeLayout,selectedStage,graph.phase,entries,task.layout,layout,selected,run,errors,dragPositions,trajectories,measurements]);
+  return entries.map(({node,parent})=>({id:node.id,ariaLabel:displayLabel(node.label),type:'task',width:208,initialHeight:72,measured:measurements[node.id],position:dragPositions[node.id]||task.layout[node.id]||layout[node.id],selected:node.id===selected,data:{node,trajectories,liveLabel:progress?.ownerId===node.id?liveLabel:null,addRow:busy?null:onAddRow,calledTask:node.type==='CallTask'?(run?.calls?.find(c=>c.node_id===node.id)??callTarget(node,tasks)):null,root:!parent,status:run?.node_states?.[node.id]||'IDLE',error:errors?.some(error=>error.node_id===node.id)}}));
+ },[displayLabel,stagesVisible,nativeLayout,selectedStage,graph.phase,entries,task.layout,layout,selected,run,errors,dragPositions,trajectories,measurements,tasks,busy,onAddRow,progress,liveLabel]);
  const edges=useMemo(()=>{
   if(stagesVisible){
    const running=new Set(nodes.filter(node=>node.data.status==='RUNNING').map(node=>node.id));
@@ -88,7 +72,6 @@ export default function TreeCanvas({task,selected,onSelect,onInspectStage,onMtcE
  const multi=useSelection({nodes,selected,busy:busy||stagesVisible,kind:'tree',
   copy:ids=>treeClipboard(task,ids),
   paste:(clip,anchor)=>onEdit(pasteTree(task,anchor,clip)),
-  group:ids=>onEdit(groupTree(task,ids)),
   align:positions=>onEdit({type:'layout',layout:{...task.layout,...positions}}),
  });
  const valid=useCallback(connection=>canReparent(task,connection.target,connection.source),[task]);
@@ -142,7 +125,7 @@ export default function TreeCanvas({task,selected,onSelect,onInspectStage,onMtcE
     <button type="button" onClick={()=>{setNativeSelection(null);setNativeView(stagesVisible?false:transfer.id);}}>{stagesVisible?<ArrowLeft size={15}/>:<Route size={15}/>} {t(stagesVisible?'작업 트리':graphLabel)}</button>
    </Panel>}
    <CanvasControls selection={stagesVisible?null:multi} flow={flow} fit={fit} disabled={busy||stagesVisible&&!nativeLayout} onArrange={()=>{if(stagesVisible)fit();else{onEdit({type:'layout'});setTimeout(fit,80);}}}/>
-   <CanvasStatus structure={stagesVisible?(graph.editable?'노드 구성':'계산 결과 · 읽기 전용'):task.root?'노드 구성':'빈 작업'} mode={executionLabel(task.root)} busy={busy}
+   <CanvasStatus structure={stagesVisible?(graph.editable?'노드 구성':'계산 결과 · 읽기 전용'):task.root?'노드 구성':'빈 작업'} mode={executionLabel(task.root,tasks)} busy={busy}
     hint={stagesVisible?(graph.editable?'노드를 선택해 속성과 순서를 편집하세요.':'작업 트리에서 실행 정의를 편집하세요.'):'노드를 선택해 속성을 편집하고 연결점으로 실행 순서를 바꾸세요.'}/>
 
    <Panel position="bottom-left" className="zoom-label">{Math.round(zoom*100)}%</Panel>

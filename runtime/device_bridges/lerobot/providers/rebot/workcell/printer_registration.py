@@ -87,6 +87,17 @@ def register_printer(base, body, reference, normals, seed, corner=None):
     coarse = _coarse_candidates(sample, tree, seed, heading)
     coarse_seed = min(coarse, key=lambda item: item[0])[1]
 
+    # A lowered bed and the inner shelf can be connected to the base in depth.
+    # The CAD reference above contains only the outer skirt. Mask the open
+    # chamber once in the observed frame so every hypothesis sees the same
+    # points, even when the previous layout is displaced.
+    local_base = local_points(base, coarse_seed)
+    chamber = ((np.abs(local_base[:, 0]) < .15) & (np.abs(local_base[:, 1]) < .15)
+               & (local_base[:, 2] > .035))
+    base = base[~chamber]
+    if len(base) < 160:
+        raise ValueError('Insufficient exterior skirt depth points')
+
     def add(name, fit):
         q = fit['xy_yaw']
         local = local_points(base, q)
@@ -169,6 +180,7 @@ def register_printer(base, body, reference, normals, seed, corner=None):
         if fit['accepted'] and np.linalg.norm(other[:2]-q[:2]) <= .006 and angle <= math.radians(3):
             agreement.append(method)
     result['ensemble'] = {
+        'excluded_chamber_points': int(chamber.sum()),
         'method': 'rgb_depth_foreground_common_base_scoring',
         'selected': name, 'agreeing_methods': agreement,
         'fusion_sources': [v[0] for v in consensus],

@@ -21,6 +21,8 @@ source_of_truth:
   - runtime/device_bridges/lerobot/module.py
   - runtime/device_bridges/lerobot/manipulation_api.py
   - runtime/device_bridges/lerobot/rebot_native.py
+  - runtime/scripts/rebot_native_runner.py
+  - runtime/web/static/lerobot_b601.js
   - runtime/device_bridges/isaac_lab_synthetic.py
   - runtime/device_bridges/isaac_lab_hdf5.py
   - runtime/device_bridges/isaac_lab_joint_replay_mimic.py
@@ -73,11 +75,83 @@ the adapter does not replay a command or switch from Isaac to physical.
 Service lifecycle operations are explicit `POST /api/manipulation/services/{id}/{action}`
 requests. Discovery and visiting the workspace never start a service or enable torque.
 
+### Physical Skills
+
+Open **LeRobot → Record → 6.1 MTC RECORDING** (`/lerobot#physical-skills-tab`) next to
+**Recording session** to record a saved B601 motion task. **Record task**
+in the operations tab and **MTC Recording** in the managed editor carry the
+selected task ID and saved revision. The bridge loads the shared recorder UI
+through the declared `skills_ui` endpoint when the recorder comes into view.
+The recorder uses `/api/manipulation/skills` and the existing task console.
+Choose the overhead D555 and either wrist D405 in any combination. Set the folder's
+**Episode count**. **Start recording** prepares the selected RGB-D views and
+submits the saved revision once to `/api/manipulation/runs`. It moves the physical
+robot and automatically adds a successful take to its project dataset. The
+**Next episode** button activates after the first saved run. Use it after
+resetting the workcell. **Retry episode** runs fresh perception and planning.
+**Rewind** only seeks the recording. **Delete episode** archives the selected
+take and **Undo delete** restores it.
+**Stop recording** affects capture only. **Cancel run** addresses the active task.
+
+For unattended repetition, enable **Auto Reset**, link the saved UTM return for
+each incoming bed and choose **Add next task** to alternate arms or axes.
+Select **Reset before first episode** if the specimen starts on the platen.
+**Start auto collection** repeats the list to the folder's total episode count.
+The task console handles `auto_start` and `auto_stop` on the same skills endpoint.
+The next reset can run during publication. The next recorder prepares during
+placement. Resets stay out of the dataset. See the
+[collection sequence](../../runtime/device_bridges/lerobot/providers/rebot/runtime/docs/motion-episodes.md#collect-a-series-with-auto-reset).
+
+Use **Trajectories** to select a training range and export one LeRobot episode.
+The four **UTM Handling · Recording** tasks record from the planned HOME departure
+through the empty HOME return. **Grouped skills** maps real execution events to
+`PRINTER PICK`, `WEIGH`, `TABLE PLACE`, `X PICK` or `Y PICK`, then `HOMEPOSE`.
+The export retains node timings separately.
+**One task instruction** conditions every selected frame on a single prompt and
+keeps node annotations. **Per segment** exports the original stage labels.
+All modes use LeRobot 0.7's language writer to store the reviewed segments as
+timestamped subtasks in `language_persistent`. The event column stays empty
+when the recording contains only node transitions. SmolVLA reads the existing
+task labels. A standalone recording task can include preceding BT actions.
+Only the training range chosen in Trajectories trims the exported episode.
+The existing VLA node can reuse presets and recent single-task training prompts.
+All compatible training episodes in the same project share one LeRobot dataset.
+The split, camera layout and frame rate determine compatibility. Holdouts stay
+separate. The project remembers the last selected task. After a successful
+training recording, the initiating tab selects the full dataset for training.
+**Ready for training** shows the published episode and frame counts.
+An edited episode replaces its old revision on export. **Retry dataset save**
+rebuilds a missing snapshot from the existing recording without a robot run.
+SmolVLA uses RGB views and joint state while depth stays in the recording.
+**Dataset Manage → Include exported Physical Skills** lists project datasets.
+**Use for training** opens Train with the complete project dataset for
+B601 RS without changing the profile used for teleoperation. Training is launched
+separately from **Train**. See the [collection guide](../../runtime/device_bridges/lerobot/providers/rebot/runtime/docs/motion-episodes.md).
+
 When installed, the Rebot provider lives under `runtime/device_bridges/lerobot/providers/rebot/`.
 The local profile chooses the active runtime; importing the source is not a
 physical runtime cutover. See the [migration runbook](../hardware/manipulation_bridge_migration.md).
 The 2026-12-11 verification covers the new boundary only; older hardware evidence
 below is historical and is not a claim that this migration ran a robot cycle.
+
+### Dual-leader B601 teleoperation
+
+Open **LeRobot → Profile** at `/lerobot#profile-execution` and select **Rebot B601 RS · Dual-arm Leader**.
+The two port pairs are physical connections. The front and two wrist cameras have
+separate RGB, depth and stream settings. **Save profile** writes the local settings
+for the next start. **Swap arms** in Profile or Teleop immediately saves the leader
+pairing without publishing unrelated edits. The bridge applies the new pairing
+to an active teleoperation with the same blend used at startup. An ongoing
+recording keeps its original pairing.
+
+The existing `GET /api/lerobot/config` reports saved settings under
+`rebot_native_settings.rebot_b601_rs` and local USB/CAN presence under
+`rebot_arm_connections`. Presence is a path check. The running session reports
+its own loop timing and, with visualization enabled, the sent joint and gripper
+angles. The bridge releases the manual session after a clean native disconnect
+and process exit, including when the operator closes the page during shutdown.
+See the [station setup](../../runtime/device_bridges/lerobot/providers/rebot/README.md#dual-stararm-teleoperation)
+for CLI pairing, calibration and fault reset.
 
 ### Task selection and evidence
 

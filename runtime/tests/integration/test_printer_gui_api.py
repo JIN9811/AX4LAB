@@ -2759,6 +2759,30 @@ def test_printer_autoejection_handoff_blocks_without_saved_manipulation_defaults
     assert test.get("autoejection_handoff", {}) == {}
 
 
+def test_lower_bed_cooling_uses_the_existing_workspace_and_next_run_settings(tmp_path, monkeypatch):
+    from workspaces.settings import settings_registry
+
+    manager = PrinterDeviceBridgeManager.from_devices_config(
+        {"printer": {"profiles": {"bench": {"provider": "bambulab_x2d", "enabled": True}}}}, repo_root=tmp_path)
+    monkeypatch.setattr(app_main, "_printer_bridge_manager", lambda: manager)
+    client = TestClient(app)
+    assert 'id="printer-monitored-park-input"' in client.get("/printer").text
+    profile = settings_registry(app).get("printer.profile")
+    purge = {"preserve_purge_line": True}
+    assert profile.preview("bench", purge, "next_run").changes == purge
+    assert not profile.observe("bench").values["preserve_purge_line"]
+    endpoint = "/api/printer/autoejection-config"
+    chosen = {"post_print_action": "lower_bed", "monitored_park": True}
+    assert client.post(endpoint, json=chosen).json()["autoejection"]["monitored_park"] is True
+    assert client.get("/api/printer/autoejection-status").json()["autoejection"]["monitored_park"] is True
+    group = settings_registry(app).get("printer.autoejection")
+    review = group.preview("bench", {"monitored_park": False}, "next_run")
+    assert review.changes == {"monitored_park": False}
+    assert group.observe("bench").values["monitored_park"] is True
+    assert not client.post(endpoint, json={"post_print_action": "default"}).json()["autoejection"]["monitored_park"]
+    assert group.preview("bench", chosen, "next_run").changes == chosen
+
+
 def test_printer_autoejection_config_api_persists_verified_bambu_gate(tmp_path, monkeypatch) -> None:
     manager = PrinterDeviceBridgeManager.from_devices_config(
         {

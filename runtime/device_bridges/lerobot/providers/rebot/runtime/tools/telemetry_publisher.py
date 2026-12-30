@@ -4,6 +4,7 @@ import ctypes
 import os
 import signal
 import socket
+from feedback_cpus import bind_feedback_publisher
 import rclpy
 from rclpy.serialization import deserialize_message
 from sensor_msgs.msg import JointState
@@ -17,9 +18,11 @@ def main():
     if ctypes.CDLL(None).prctl(1,signal.SIGKILL,0,0,0)!=0:raise RuntimeError('Cannot set publisher parent-death signal')
     if os.getppid()!=args.parent:return
     pipe=socket.socket(fileno=args.fd)
+    bind_feedback_publisher()
     rclpy.init();node=rclpy.create_node('rs_motor_telemetry')
     channels={b'q':(JointState,'/hardware/joint_states'),b'a':(JointState,'/hardware/accepted_targets'),
-              b's':(String,'/hardware/output_status'),b'c':(String,'/hardware/gripper_contact')}
+              b's':(String,'/hardware/output_status'),b'c':(String,'/hardware/gripper_contact'),
+              b't':(String,'/hardware/joint_torque')}
     publishers={key:node.create_publisher(kind,topic,1) for key,(kind,topic) in channels.items()}
     pipe.send(b'ready')
     try:

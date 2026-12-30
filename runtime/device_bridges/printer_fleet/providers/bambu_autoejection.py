@@ -24,6 +24,13 @@ SCHEMA_MARKER = "atr.bambu.autoejection.v1"
 X2D_COOLDOWN_MARKER = "; atr.x2d.pre_eject_nozzle_cooldown.v1"
 PARK_MARKER = "; ax4lab.x2d.lower_bed.v1"
 PARK_MOVE = "G1 Z256 F600"
+PARK_BED_C = 35
+PARK_COOLING = ("M145 P0", "M106 P2 S255", "M106 P10 S255")
+PARK_FANS_OFF = ("M106 P2 S0", "M106 P10 S0")
+PARK_WAIT = f"M190 R{PARK_BED_C}"
+PARK_SYNC = "; ax4lab.x2d.monitored_park.v1"
+PARK_HOLD = "M400 U1"
+PURGE_TRIAL = "; ax4lab.x2d.purge_only.v1"
 EJECTION_END = "; atr.bambu.autoejection.end"
 BED_WAITS = {40: "M190 R40", 100: "M190 S100"}
 DEFAULT_BUILD_ENVELOPE_MM = (256.0, 256.0, 260.0)
@@ -117,9 +124,34 @@ def _commands(lines: list[str]) -> list[str]:
     return [cmd for line in lines if (cmd := line.partition(";")[0].strip())]
 
 
+def purge_start_options() -> dict[str, bool]:
+    """Start defaults for a zero-layer G130 test, independent of production profiles."""
+    return {"bed_leveling": False, "flow_cali": False}
+
+
+def purge_trial_lift(body: list[str]) -> int | None:
+    """Locate the native absolute lift on a body-free X2D purge-line test."""
+    if body.count(PURGE_TRIAL) != 1 or "; CHANGE_LAYER" in body:
+        return None
+    commands = _commands(body)
+    line = "G130 O0 X100 Y-0.2 Z0.6 F4.36536 L40 E12 D4"
+    if [c for c in commands if c.startswith("G130")] != [line]:
+        return None
+    i = commands.index(line)
+    if commands[i-2:i] != ["G0 X100 Y0 F24000", "M400"] or commands[i+1:] != [
+        "G90", "G90", "M83", "G1 Z1", "M400", "M1002 gcode_claim_action : 0",
+        "G29.99", "M620.6 I0 H-1 W1", "M1015.3 S0", "M1015.4 S1 K1 H0.4",
+        "M1003 S0", "M106 S0", "M106 P2 S0", "M981 S0 P20000",
+    ]:
+        return None
+    return max(n for n, row in enumerate(body) if row.partition(";")[0].strip() == "G1 Z1")
+
+
 def _check_park_approach(body: list[str], before: list[str]) -> None:
     """Require an absolute, nondecreasing approach from the actual last print height."""
     last = _last_extrusion_line_index(body)
+    if PURGE_TRIAL in body:
+        last = purge_trial_lift(body)
     if last is None:
         raise ValueError("Missing extrusion")
     # Do not trust a bounding box from metadata. Resolve actual Z, including
@@ -156,18 +188,41 @@ def _check_park_approach(body: list[str], before: list[str]) -> None:
         raise ValueError("Missing Z approach")
 
 
-def _x2d_park(gcode: str, *, verify: bool = False) -> str:
+def _x2d_park(gcode: str, *, verify: bool = False, monitored: bool = False) -> str:
     """Replace only the native Z moves; accept no extra movement during shutdown."""
     if SCHEMA_MARKER in gcode or gcode.count(PARK_MARKER) != int(verify):
         raise ValueError("Conflicting finish")
+    # Start both auxiliary fans during nozzle cooldown. Hold at normal Z
+    # current until the bed has cooled, then use the native park current.
+    cooling = [X2D_COOLDOWN_MARKER, "M400", *PARK_COOLING,
+               "M109 S140 A ; native X2D pre-eject nozzle cooling wait"]
+    # X2D may end M190 R35 above 40 C. For a bridge-managed print, keep
+    # both fans on and the final Z move in this same job until the measured
+    # temperature releases its single, identifiable G-code pause.
+    if monitored:
+        holds = sum(bool(re.match(r"^M400\s*U", cmd, re.I)) for cmd in _commands(gcode.splitlines()))
+        if holds != int(verify) or gcode.count(PARK_SYNC) != int(verify):
+            raise ValueError("Ambiguous X2D cooling pause")
+        # Resuming M400 U1 can restore 40 C nozzle standby. Reassert the
+        # native heater shutdown before lowering the plate.
+        original = [PARK_SYNC, "M140 S0", PARK_HOLD, *PARK_FANS_OFF]
+        ready = [PARK_SYNC, "M140 S0", PARK_HOLD, "M104 S0 T0", "M104 S0 T1", *PARK_FANS_OFF]
+        if verify and "\n".join(original) + "\n" in gcode:
+            ready = original
+    else:
+        ready = [PARK_WAIT, "M140 S0", *PARK_FANS_OFF]
     if verify:
         if gcode.count(X2D_COOLDOWN_MARKER) != 1:
             raise ValueError("Nozzle cooldown missing")
-        prefix, rest = gcode.split(X2D_COOLDOWN_MARKER)
-        commands = _commands(rest.splitlines())
-        if commands[:3] != ["M400", "M109 S140 A", "M104 S0 T0"]:
+        prefix, sep, rest = gcode.partition("\n".join(cooling) + "\n")
+        if not sep or not rest.startswith("M104 S0 T0"):
             raise ValueError("Unexpected cooldown")
-        gcode = prefix + rest[rest.index("M104 S0 T0"):]
+        off, sep, tail = rest.partition("\n".join(ready) + "\n")
+        if not sep or _commands(off.splitlines()) != ["M104 S0 T0","M104 S0 T1","M400"]:
+            raise ValueError("Expected bed cooldown before parking")
+        gcode = prefix + off + tail
+    elif X2D_COOLDOWN_MARKER in gcode:
+        raise ValueError("Cooling already present")
     lines, off = _x2d_end_anchor(gcode)
     start = next(i for i, line in enumerate(lines) if line.strip() == ";======== X2D end gcode ==========")
     before = _commands(lines[start:off])
@@ -190,7 +245,9 @@ def _x2d_park(gcode: str, *, verify: bool = False) -> str:
         if not match or float(match[1]) > 256:
             raise ValueError("Unknown native parking move")
     lines[indexed[5][0]:indexed[restore][0]] = [PARK_MARKER, PARK_MOVE, "M400 P100"]
-    return prepare_x2d_nozzle_cooldown("\n".join(lines))
+    lines[indexed[3][0]:indexed[3][0]] = ready
+    lines[off:off] = cooling
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def _last_extrusion_line_index(lines: list[str]) -> int | None:
@@ -449,15 +506,17 @@ class BambuGcodeAutoejectionValidator:
                  allow_no_wait: bool = False) -> dict[str, Any]:
         blockers: list[str] = []
         if post_print_action == "lower_bed":
+            monitored = PARK_SYNC in gcode_text
             try:
-                _x2d_park(gcode_text, verify=True)
+                _x2d_park(gcode_text, verify=True, monitored=monitored)
                 if self.build_envelope_mm[2] < 256:
                     raise ValueError("Outside envelope")
             except ValueError:
                 blockers.append("BAMBU_X2D_BED_PARK_INVALID")
             return dict(ok=not blockers, blockers=blockers, post_print_action="lower_bed",
                         park_z_mm=256, ejection_bed_c=None, source_plate_path=source_plate_path,
-                        schema="x2d_bed_park_validation.v1", cooldown_wait_present=False)
+                        schema="x2d_bed_park_validation.v1", cooldown_wait_present=not blockers,
+                        park_bed_c=PARK_BED_C, monitored_park=monitored and not blockers)
         marker_count = gcode_text.count(SCHEMA_MARKER)
         lines = str(gcode_text or "").splitlines()
         marker_line_index = next((index for index, line in enumerate(lines) if SCHEMA_MARKER in line), None)
@@ -647,6 +706,7 @@ class BambuGcodeAutoejectionPatcher:
     full_bed_sweep_feedrate_mm_min: int = 6000
     z_feedrate_mm_min: int = 3000
     post_print_action: str = "auto_eject"
+    monitored_park: bool = False
 
     def _validate_finish(self, text: str, plate: str, *, allow_no_wait: bool = False) -> dict[str, Any]:
         return self.validator.validate(text, source_plate_path=plate, post_print_action=self.post_print_action,
@@ -1390,7 +1450,7 @@ class BambuGcodeAutoejectionPatcher:
                 return self._insert_before_end_commands(gcode_text, "\n".join([PARK_MARKER, PARK_MOVE, "M400 P100"]),
                                                         empty_bed=True)
             try:
-                return _x2d_park(gcode_text)
+                return _x2d_park(gcode_text, monitored=self.monitored_park)
             except ValueError:
                 return gcode_text
         if (self.post_print_action != "auto_eject" or self.bed_cooldown_c not in BED_WAITS

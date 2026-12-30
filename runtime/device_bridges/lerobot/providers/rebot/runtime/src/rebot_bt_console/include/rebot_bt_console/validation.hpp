@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <regex>
 #include <set>
 #include <stdexcept>
@@ -42,6 +43,27 @@ inline std::vector<const tinyxml2::XMLElement*> children(const tinyxml2::XMLNode
   }
   return result;
 }
+inline nlohmann::json vla_spec(const std::string& hex) {
+  require(!hex.empty() && hex.size()<=40000 && hex.size()%2==0,"Invalid VLA payload size");
+  std::string bytes;
+  for(size_t i=0;i<hex.size();i+=2) {
+    unsigned byte=0;
+    const auto end=hex.data()+i+2;
+    const auto result=std::from_chars(end-2,end,byte,16);
+    require(result.ec==std::errc() && result.ptr==end,"Invalid VLA encoding");
+    bytes.push_back(static_cast<char>(byte));
+  }
+  auto p=nlohmann::json::parse(bytes);
+  require(p.is_object() && p.size()==5 && p.at("duration_s").is_number(),"Invalid VLA parameters");
+  const auto op=p.at("operation").get<std::string>(),target=p.at("target").get<std::string>();
+  const auto model=p.at("model").get<std::string>(),task=p.at("task_instruction").get<std::string>();
+  const double seconds=p.at("duration_s");
+  require(op=="load" || op=="play" || op=="load_play" || op=="unload","Invalid VLA operation");
+  require(identifier(target) && model.size()<=4096 && task.size()<=8000 && seconds>=0 && seconds<=86400,"Invalid VLA settings");
+  if(target=="local" && (op=="load" || op=="load_play"))require(!model.empty(),"Missing VLA model");
+  if(op=="play" || op=="load_play")require(task.find_first_not_of(" \r\t\n")!=std::string::npos,"Missing VLA instruction");
+  return p;
+}
 inline bool printer_support(const std::string& name) {
   return name=="printer_left" || name=="printer_right";
 }
@@ -71,9 +93,11 @@ inline void validate_node(const tinyxml2::XMLElement* e,size_t depth,size_t& cou
     {"RepeatFor",{"name","seconds"}},{"RetryUntilSuccessful",{"name","num_attempts"}},
     {"RebotWait",{"name","seconds"}}, {"RebotMoveTo",{"name","group","state","velocity","acceleration","gripper_mode","payload"}},
     {"MtcMerge",{"name","left_state","right_state","velocity","acceleration"}},
-    {"GraspModel",{"name","operation"}},{"GraspDetect",{"name","group"}},
+    {"GraspModel",{"name","operation"}},{"GraspDetect",{"name","group"}},{"VLA",{"name","vla_spec"}},
     {"GraspCandidate",{"name","group","mode","strategy","velocity","acceleration"}},
     {"MtcTransfer",{"name","arm","source","destination","operation","task_id","revision","mtc_spec","vision_backend","through_home_to"}},
+    {"MoveUntilContact",{"name","arm","source","destination","operation","task_id","revision","mtc_spec"}},
+    {"ForceControlledMove",{"name","arm","source","destination","operation","task_id","revision","mtc_spec"}},
     {"MtcPrinterPick",{"name","arm","printer","operation","task_id","revision","vision_backend"}},
     {"MtcTask",{"name","mtc_task_spec","operation","velocity","acceleration"}},
     {"RebotGripper",{"name","arm","command"}}, {"ReplayTrajectory",{"name","trajectory","speed"}}};
@@ -84,11 +108,13 @@ inline void validate_node(const tinyxml2::XMLElement* e,size_t depth,size_t& cou
   if(control) require(!kids.empty(),"Empty control node");
   else if(decorator) require(kids.size()==1,"Decorator requires one child");
   else require(kids.empty(),"Leaf cannot have children");
-  if(type!="MtcTransfer" && type!="MtcPrinterPick" && type!="MtcTask" && type!="RebotWait" && !control && !decorator) validation.permits_only_planning=false;
+  const bool contact=type=="MoveUntilContact" || type=="ForceControlledMove";
+  if(!contact && type!="MtcTransfer" && type!="MtcPrinterPick" && type!="MtcTask" && type!="RebotWait" && !control && !decorator) validation.permits_only_planning=false;
   if(type=="Repeat") number(e,"num_cycles",1,10000,false,true);
   if(type=="RetryUntilSuccessful") number(e,"num_attempts",1,100,false,true);
   if(type=="RepeatFor") number(e,"seconds",.1,86400);
   if(type=="RebotWait") number(e,"seconds",0,3600);
+  if(type=="VLA")vla_spec(attr(e,"vla_spec"));
   if(type=="MtcTask") {
     const auto spec=parse_native_mtc_spec(attr(e,"mtc_task_spec"));
     const std::string operation=e->Attribute("operation")?attr(e,"operation"):"plan";
@@ -128,10 +154,14 @@ inline void validate_node(const tinyxml2::XMLElement* e,size_t depth,size_t& cou
     }
     number(e,"velocity",0,1,true);number(e,"acceleration",0,1,true);
   }
-  if(type=="MtcTransfer" || type=="MtcPrinterPick") {
+  if(type=="MtcTransfer" || type=="MtcPrinterPick" || contact) {
     const auto arm=attr(e,"arm");
     const auto operation=attr(e,"operation");
-    if(type=="MtcPrinterPick") {
+    if(contact) {
+      const auto frame=attr(e,"source");
+      require((arm=="left" || arm=="right") && attr(e,"destination")==type && e->Attribute("mtc_spec")
+        && (frame=="world" || frame=="tool" || printer_support(frame)), "Invalid contact stage");
+    } else if(type=="MtcPrinterPick") {
       if(e->Attribute("vision_backend")) {
         const auto backend=attr(e,"vision_backend");
         require(backend=="graspnet" || backend=="yolo_foundationpose","Invalid printer pick vision backend");
@@ -148,7 +178,7 @@ inline void validate_node(const tinyxml2::XMLElement* e,size_t depth,size_t& cou
       }
       require(destination!="held_home" || e->Attribute("mtc_spec"), "Held home requires an MTC stage definition");
       require(destination=="held_home" || !e->Attribute("vision_backend"), "Vision backend requires a held-home destination");
-      require(((source=="held" && destination=="utm_platen" && e->Attribute("mtc_spec")) ||
+      require(((source=="held" && (destination=="utm_platen" || printer_support(destination)) && e->Attribute("mtc_spec")) ||
               (transfer_support(source) && (transfer_support(destination) || (destination=="held_home" && held_pick_source(source))))) && source!=destination,
               "Choose two different registered transfer supports");
       require(arm=="left" || arm=="right" || (arm=="auto" && (source=="table" || destination=="table" || destination=="held_home")),

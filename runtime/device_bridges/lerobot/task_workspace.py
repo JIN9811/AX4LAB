@@ -16,7 +16,8 @@ async def task_workspace():
     index = DIST / 'index.html'
     if not index.is_file():
         raise HTTPException(503, 'Task UI build unavailable. Build the installed Rebot task frontend.')
-    bootstrap = json.dumps({'apiBase':'/api/manipulation','managedSession':True})
+    bootstrap = json.dumps({'apiBase':'/api/manipulation','managedSession':True,
+                            'skillsWorkspace':'/lerobot#physical-skills-tab'})
     html = index.read_text().replace('<head>', '<head><script>globalThis.__REBOT_CONSOLE__=' + bootstrap + ';</script>', 1)
     return HTMLResponse(html, headers={'Cache-Control':'no-store'})
 

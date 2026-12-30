@@ -151,17 +151,19 @@ class HeldPlace(HeldRouteBridge):
             except (RuntimeError,ValueError) as exc:self.log('POINT_PLACE_REJECTED',yaw=yaw,stage=stage,reason=str(exc))
         raise RuntimeError('No complete collision-checked level placement/open/retreat route')
 
-    def point_retreat(self,released,target):
+    def point_retreat(self,released,target,**cartesian):
         # Cartesian queries honor their explicit future start; the physical OMPL
         # request adapter intentionally replaces arm starts with current HOLD.
         # Represent the released obstacle as a world-fixed body ONLY inside the
         # query RobotState. It has a fresh ID, so old grasp ACM exemptions cannot
         # hide collisions. Nothing is applied/published to the live scene here.
-        state=copy.deepcopy(released.robot_state);state.is_diff=False
+        # replace_payload installs a fresh list. Keep the static tool meshes
+        # shared and read-only rather than walking every vertex in Python.
+        state=copy.copy(released.robot_state);state.is_diff=False
         obj=copy.deepcopy(next(o for o in released.world.collision_objects if o.id=='grasp_search_specimen'))
         obj.id='point_place_released_obstacle';obj.header.frame_id='world'
         replace_payload(state,[AttachedCollisionObject(link_name='world',object=obj,touch_links=['world'])])
-        return self.pick_cartesian(state,target)
+        return self.pick_cartesian(state,target,**cartesian)
 
     def release_point_scene(self,released,context):
         obj=next(o for o in released.world.collision_objects if o.id=='grasp_search_specimen')
@@ -234,9 +236,19 @@ class HeldPlace(HeldRouteBridge):
         cad=self.held_cad is not None
         self.release_point_scene(released,context)
         self.point_release_pending=False;pending.unlink(missing_ok=True)
-        self.phase='PLACE_RETREAT';self.pick_run_trajectory(retreat, for_capture=True)
-        verify(self,'place',arm(self),plan['object_settled'],context['dimensions'],tcp_before=actual,
-               support_z=context['point'][2],cad=cad,level=True)
+        platen = getattr(context.get('support'), 'surface', None) == 'utm_platen'
+        if platen:
+            # Same endpoint + measured jaw feedback as the MTC transfer. The
+            # retreat wrist sees the upper crosshead, not the lower platen.
+            from utm_setdown import remember, setdown
+            hint = setdown(dict(utm=plan, dimensions=context['dimensions']), actual, context['support'])
+            remember(self, hint)
+            self.log('UTM_RELEASE_FEEDBACK', side=arm(self), source='tcp_and_measured_opening',
+                     center_m=np.asarray(hint['box_world'])[:3,3].tolist())
+        self.phase='PLACE_RETREAT';self.pick_run_trajectory(retreat, for_capture=not platen)
+        if not platen:
+            verify(self,'place',arm(self),plan['object_settled'],context['dimensions'],tcp_before=actual,
+                   support_z=context['point'][2],cad=cad,level=True)
 
     def place_held_point(self,plan_only=False,use_selected_face=False,*,support=None):
         if self.point_release_pending:raise RuntimeError('Previous release needs scene reconciliation before placement')

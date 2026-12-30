@@ -151,6 +151,10 @@
     const selection = find('#task-selection');
     if (selection.textContent !== title) selection.textContent = title;
     copy.disabled = !chosen || !catalogReady || !['planning','simulation'].includes(mode) || (isaac && mode !== 'planning');
+    const capture = find('[data-task-record]');
+    capture.disabled = copy.disabled || isaac || mode !== 'planning';
+    capture.dataset.task = chosen?.id || '';
+    capture.dataset.revision = chosen?.revision || '';
     const local = modeName(mode);
     const destination = isaac ? 'Isaac Sim' : local;
     const pending = mode && mode !== nextMode.value;
@@ -277,8 +281,9 @@
       button.textContent = action === 'rviz' ? 'RViz' : action[0].toUpperCase() + action.slice(1);
       button.setAttribute('aria-label', service.label + ' ' + action);
       button.addEventListener('click', async () => {
+        const independent = new Set(['stop', 'rviz']);
         const buttons = Array.from(actions.children).filter(b => b === button ||
-          (b.dataset.action !== 'stop' && action !== 'stop' && !b.disabled));
+          (!independent.has(b.dataset.action) && !independent.has(action) && !b.disabled));
         buttons.forEach(item => item.disabled = true);
         notice(service.label + ' · ' + action + ' requested');
         try {
@@ -319,7 +324,8 @@
       }
       for (const service of capabilities.services) serviceRow(service);
       serviceRow({id: 'controller', label: 'Motor controller'});
-      serviceRow({id: 'isaac', label: 'Isaac scene'});
+      if (!capabilities.services.some(item => item.id === 'isaac'))
+        serviceRow({id: 'isaac', label: 'Isaac scene'});
       if (panel.classList.contains('active')) {
         await refresh();
         if (location.hash.startsWith('#service-')) document.getElementById(location.hash.slice(1))?.focus();

@@ -1,3 +1,22 @@
+.remote-target { display: grid; gap: 6px; min-width: 0; }
+.remote-target select { font-size: 13px; }
+.remote-target .input-action-row { grid-template-columns: minmax(0, 1fr) auto; }
+.remote-target .hint, #smolvla-endpoints { overflow-wrap: anywhere; }
+#smolvla-endpoints :is(input, .btn) { min-width: 0; font-family: inherit; }
+#smolvla-endpoints input { width: 100%; box-sizing: border-box; }
+#remote-list > div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid var(--line); }
+#remote-list span { flex: 1 1 200px; min-width: 0; }
+@media (max-width: 520px) {
+  #remote-list span { flex-basis: 100%; }
+}
+#remote-list small { display: block; margin-top: 4px; color: var(--muted); }
+#remote-new summary { cursor: pointer; color: var(--primary); font-weight: 600; }
+#remote-new .lerobot-form-grid { margin-top: 12px; grid-template-columns: repeat(auto-fit,minmax(min(180px,100%),1fr)); }
+#remote-new .remote-wide { grid-column: 1 / -1; }
+#remote-feedback:empty { display: none; }
+#remote-feedback { font-size: .9rem; }
+#remote-feedback[data-error="true"] { color: #b42318; }
+
 /* Inherit the same equipment shell, hero, cards and actions as Printer and Serial. */
 .lerobot-page { grid-template-columns: minmax(0, 1fr); }
 .lerobot-page .panel { min-width: 0; }
@@ -150,4 +169,78 @@
 .lerobot-page .service-line:focus, .lerobot-page h2:focus-visible { outline: 2px solid var(--ax-focus); outline-offset: 2px; }
 .lerobot-page .service-line { scroll-margin: 6rem; }
 .lerobot-page .lerobot-quick-nav a.rebot-hidden { display: none; }
+
+/* The task recorder and trajectory review are part of Recording. */
+.recording-modes { display:flex; gap:4px; margin:6px 0 18px; border-bottom:1px solid var(--ax-line); }
+.recording-modes a { padding:10px 12px; text-decoration:none; color:var(--ax-muted); font-size:14px; font-weight:600; border-bottom:2px solid transparent; }
+.recording-modes a[aria-current] { color:var(--ax-action); border-bottom-color:currentColor; }
+.recording-modes a:hover { background:var(--ax-selected); }
+#recording-card [hidden] { display:none; }
+#session-recording:not([hidden]) { display:contents; }
+#physical-skills-tab { min-width:0; scroll-margin-top:10rem; }
+#physical-skills-tab .panel {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: 16px;
+  padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none;
+}
+#physical-skills-tab .skill-review-panel { border-top: 1px solid var(--ax-line); padding-top: 18px; }
+#physical-skills-tab .physical-skills { grid-template-columns: minmax(0,1fr); gap: 18px; }
+#physical-skills-tab .skill-source {
+  display: grid; grid-template-columns: minmax(160px,1fr) minmax(260px,2fr) auto;
+  gap: 12px; align-items: end;
+}
+#physical-skills-tab :is(.skill-status h2,.skill-heading h3) { margin: 0; font-size: 19px; line-height: 1.4; }
+#physical-skills-tab .skill-status h2 { margin-right: auto; }
+#physical-skills-tab .skill-status strong {
+  border-radius: 20px; padding: 4px 10px; font-size: 13px; background: var(--ax-soft); color: var(--ax-muted);
+}
+#physical-skills-tab .skill-status strong[data-state="armed"] { color: var(--ax-ok); background: var(--ax-ok-bg); }
+#physical-skills-tab .skill-status strong:is([data-state="recording"],[data-state="offline"]) {
+  color: var(--ax-error); background: var(--ax-error-bg);
+}
+#physical-skills-tab .panel :is(p,span,label) { font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+#physical-skills-tab .panel p[role="alert"] { color: var(--ax-error); }
+#physical-skills-tab .panel label { font-weight: 550; min-width: 0; }
+#physical-skills-tab .panel :is(select,input:not([type="range"],[type="checkbox"])) {
+  min-width: 0; max-width: 100%; font: inherit; font-size: 14px; font-weight: 400;
+  color: var(--ax-ink); background: var(--ax-panel); border: 1px solid var(--ax-control);
+  border-radius: var(--ax-control-radius); padding: 8px 11px; height: 40px;
+}
+#physical-skills-tab .skill-node-editor .skill-heading input { width:min(100%,290px); }
+#physical-skills-tab .skill-node-editor .skill-nodes label > span { color:var(--ax-ink); }
+#physical-skills-tab .skill-nodes small { margin-top:2px; }
+#physical-skills-tab .panel :is(button,.btn) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; font-size: 14px;
+  font-weight: 600; min-height: 40px; padding: 8px 14px; border-radius: var(--ax-control-radius);
+  border: 1px solid var(--ax-control); color: var(--ax-ink); background: var(--ax-panel); cursor: pointer;
+}
+#physical-skills-tab .panel :is(button,.btn):hover { color: var(--ax-action); border-color: var(--ax-active-line); background: var(--ax-selected); }
+#physical-skills-tab .panel button.primary { color: white; background: var(--primary); border-color: var(--primary); }
+#physical-skills-tab .panel button.primary:hover { background: var(--ax-hover); }
+#physical-skills-tab .panel button:disabled { opacity: .55; cursor: default; }
+#physical-skills-tab .panel section { min-width: 0; gap: 16px; grid-template-columns: minmax(0,1fr); }
+#physical-skills-tab .skill-review-panel > section { padding: 0; border: 0; }
+#physical-skills-tab .skill-record-panel .skill-status { flex-wrap: wrap; }
+#physical-skills-tab .skill-list { max-height: 430px; }
+#physical-skills-tab .skill-list .skill-row { grid-template-columns: 106px minmax(90px,17%) minmax(160px,1fr); }
+#physical-skills-tab .skill-review { grid-template-columns: minmax(290px,33%) minmax(0,1fr); gap: 20px; }
+#physical-skills-tab .skill-heading select { max-width: min(100%,660px); }
+#physical-skills-tab .skill-views div { background: #122039; border-radius: var(--ax-control-radius); overflow: hidden; }
+#physical-training-source:not([hidden]) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px;
+  color: var(--ax-ink); background: var(--ax-selected); border-radius: var(--ax-control-radius);
+}
+#physical-training-source span { flex: 1 1 300px; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 960px) {
+  #physical-skills-tab .skill-source, #physical-skills-tab .skill-review { grid-template-columns: minmax(0,1fr); }
+  #physical-skills-tab .skill-list .skill-row { grid-template-columns: 100px minmax(0,1fr); }
+  #physical-skills-tab .skill-list .skill-row input:last-child { grid-column: 1/-1; }
+  #physical-skills-tab .skill-tools { gap: 6px; }
+}
+@media (max-width: 760px) {
+  /* On narrow screens Recording is the only visible section. Reserve anchor space during lazy loading. */
+  #physical-skills-tab:target { min-height: calc(100dvh - 96px); }
+  #physical-skills-tab .skill-form { grid-template-columns: minmax(0,1fr); }
+  #physical-skills-tab .skill-views figcaption { font-size: 11px; }
+  #physical-skills-tab .physical-skills .panel button { padding-inline: 10px; }
+}
 .lerobot-page .btn:disabled { opacity: .55; cursor: not-allowed; }

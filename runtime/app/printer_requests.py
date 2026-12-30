@@ -23,6 +23,7 @@ class PrinterProfileRequest(BaseModel):
     first_layer_speed_mm_s: float = 10.0
     xy_speed_scale_percent: float = Field(default=100.0, ge=1, le=100, allow_inf_nan=False)
     start_point_prime_mm: float = Field(default=0.1, ge=0, allow_inf_nan=False)
+    preserve_purge_line: bool = False
     start_point_prime_enabled: bool = True
     early_layer_speed_limit_enabled: bool = True
     early_layer_z_speed_limit_enabled: bool = True
@@ -114,6 +115,7 @@ class PrinterAutoejectionConfigRequest(BaseModel):
 
     post_print_action: Literal["auto_eject", "lower_bed", "default"] | None = None
     ejection_bed_c: Literal[40, 100] = 40
+    monitored_park: bool = False
     enabled: bool = False
     provider: str = "bambu_gcode_patch"
     verified_routine_id: str = ""

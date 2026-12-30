@@ -94,8 +94,8 @@ def refine_rgb_silhouette(selected, height, valid, rgb):
     if not len(yy):
         return selected
     # Work only around the selected component, not on the full camera frame.
-    crop = (slice(max(0, yy.min()-11), min(selected.shape[0], yy.max()+12)),
-            slice(max(0, xx.min()-11), min(selected.shape[1], xx.max()+12)))
+    crop = (slice(max(0, yy.min()-24), min(selected.shape[0], yy.max()+25)),
+            slice(max(0, xx.min()-24), min(selected.shape[1], xx.max()+25)))
     mask, z = selected[crop], height[crop]
     color = np.asarray(rgb[crop], dtype=float)
     if not np.isfinite(color).all() or np.any(color < 0):
@@ -103,13 +103,26 @@ def refine_rgb_silhouette(selected, height, valid, rgb):
     chroma = color / np.maximum(color.sum(axis=2, keepdims=True), 1.)
     core = mask & (z >= np.median(z[mask])) & (distance_transform_edt(mask) >= 2)
     bed = binary_dilation(mask, iterations=10) & ~mask & valid[crop] & (np.abs(z) < .006)
-    if min(int(core.sum()), int(bed.sum())) < MIN_TARGET_POINTS:
+    if core.sum() < MIN_TARGET_POINTS:
         return selected
-    foreground, background = np.median(chroma[core], axis=0), np.median(chroma[bed], axis=0)
-    if not color_separates(foreground, background, chroma[bed]):
-        return selected
+    foreground = np.median(chroma[core], axis=0)
+    reflected = bed.sum() < MIN_TARGET_POINTS or not color_separates(
+        foreground, np.median(chroma[bed], axis=0), chroma[bed])
+    if reflected:
+        # The near bed can reflect the part, especially on the illuminated
+        # side. Retry on a separate ring of measured bed, in the same image.
+        # A second ambiguous sample keeps the original depth component.
+        distance = distance_transform_edt(~mask)
+        bed = (distance > 10) & (distance <= 24) & valid[crop] & (np.abs(z) < .006)
+        if bed.sum() < MIN_TARGET_POINTS or not color_separates(
+                foreground, np.median(chroma[bed], axis=0), chroma[bed]):
+            return selected
+    background = np.median(chroma[bed], axis=0)
+    # The reflected band must not close an artificial contour around a
+    # depth tail when filling holes in a lattice.
+    outline = mask if reflected else binary_dilation(mask, iterations=1)
     silhouette = ((np.linalg.norm(chroma-background, axis=2) > np.linalg.norm(chroma-foreground, axis=2))
-                  & binary_dilation(mask, iterations=1))
+                  & outline)
     labels, _ = label(silhouette, structure=np.ones((3, 3)))
     overlap = np.bincount(labels[mask]); overlap[0] = 0
     if not overlap.any():
@@ -281,7 +294,11 @@ def observation_support_alignment(xyz, valid, world_camera, world_bed):
             return None
         heights = sample[inliers, 2] - residual[inliers] / normal[2]
         edge = float(np.quantile(np.abs(heights), .95))
-        if edge <= .006:
+        # A visible edge above the segmentation floor joins the plate to
+        # the specimen. A low edge alone does not, unless the tilt itself is
+        # significant. Measure both on the same exposure.
+        tilt = float(np.quantile(np.abs(heights - report['height_at_anchor_m']), .95))
+        if max(float(np.quantile(heights, .95)), tilt) <= .006:
             return None
         report['visible_height_p95_m'] = edge
     report['frame'] = 'printer_bed'
@@ -325,6 +342,10 @@ def register_observation(capture, layout, measurement, printer):
         entrance_correction, entrance = register_entrance(
             xyz, valid, world_camera, body,
             float((np.linalg.inv(body) @ world_bed)[2, 3]))
+    from printer_contact_frame import complete_entrance
+    entrance = complete_entrance(Path(__file__).resolve().parents[1], layout, printer, meta, entrance)
+    if entrance.get('retained_dof'):
+        entrance_correction = np.asarray(entrance['world_correction'])
     if registration is not None:
         registration['entrance'] = entrance
         if entrance['accepted']:

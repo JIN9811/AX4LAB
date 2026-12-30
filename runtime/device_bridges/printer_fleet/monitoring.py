@@ -43,6 +43,7 @@ class MqttMonitor:
         self.connection_epoch = None
         self.park_observation = None
         self.park_watch = None
+        self.park_cooling = None
         self.closed = False
         self.last_access = time.monotonic()
         self.stop = threading.Event()

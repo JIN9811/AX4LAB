@@ -4,6 +4,37 @@ from unittest.mock import patch
 from test_position_job import SaveTests
 
 class HeightMathTests(unittest.TestCase):
+ def test_desk_contact_survives_repeated_optical_updates(self):
+  from height_measurement import support_update
+  from desk_geometry import calibrate_layout
+  from layout import transforms,validate
+  import copy
+  def part(name,asset,z,parent='desk'):
+   return dict(id=name,asset=asset,xyz_mm=[0,0,z],rpy_deg=[0,0,0],parent=parent)
+  original=dict(schema='ax4lab.layout.v1',entities=[part('desk','desk',-551.77,None),
+      part('scale','scale',748.3),part('printer_left','printer',748),part('foamboard','foamboard',641)])
+  reference=calibrate_layout(copy.deepcopy(original))
+  migrated=validate(original,reference)
+  self.assertEqual(migrated,validate(migrated,reference))
+  self.assertEqual(migrated,calibrate_layout(copy.deepcopy(migrated)))
+  self.assertEqual(original['entities'][1]['xyz_mm'][2],748.3)
+  for observed in [196.23,196.23,197.23]:
+   report,migrated=support_update([dict(normal=[0,0,1],d=-observed/1000)]*4,migrated)
+   self.assertAlmostEqual(report['height_world_mm'],observed+11.4)
+   poses=transforms(migrated)
+   self.assertAlmostEqual(poses['printer_left'][2,3]*1000,observed)
+   self.assertAlmostEqual(poses['scale'][2,3]*1000,observed+.3)
+   self.assertAlmostEqual(poses['foamboard'][2,3]*1000+94.7,observed+11.4-18.)
+ def test_desk_legs_extend_upward_with_feet_and_top_thickness_unchanged(self):
+  from desk_geometry import desk_vertices
+  for name,lo,hi,start,end in [('leg_front_left',.010,.727,.010,.7384),
+      ('foot_front_left',.001,.010,.001,.010),('mount_front_left',.727,.730,.7384,.7414),
+      ('tabletop',.730,.748,.7414,.7594)]:
+   old=np.array([[.03,-.3,lo],[.2,.3,hi]])
+   new=desk_vertices(name,old,.748)
+   np.testing.assert_allclose(new[:,2],[start,end])
+   np.testing.assert_array_equal(new[:,:2],old[:,:2])
+   np.testing.assert_array_equal(new,desk_vertices(name,new,.7594))
  def test_model_height_plane_is_transformed_into_camera_coordinates(self):
   from height_measurement import camera_plane_above_support
   from scipy.spatial.transform import Rotation

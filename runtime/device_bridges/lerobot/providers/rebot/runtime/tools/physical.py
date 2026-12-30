@@ -424,13 +424,22 @@ def torque(state,arm):
 def reset_errors(arm):
     if arm not in ('left','right','both'):raise ValueError('Explicit arm required')
     owners=matching_processes(OWNER)
-    if not owners:return standalone('reset-errors',arm)
+    if not owners:
+        from rebot_vr_mock.teleop_reset import request_reset
+        result=request_reset(arm)
+        if result is not None:
+            print(result)
+            return
+        return standalone('reset-errors',arm)
     if len(owners)>1:raise RuntimeError('Multiple motor owners found')
-    if arm!='both' and owner_state().get('side_schema')!=SIDE_SCHEMA:
+    state=owner_state()
+    if arm!='both' and state.get('side_schema')!=SIDE_SCHEMA:
         raise RuntimeError('Side rename pending: per-arm commands require the new motor owner.')
+    isolated=state.get('pid')==owners[0] and state.get('isolated_reset_side') in ('left','right')
+    service='/planning/recovery/hold' if isolated else '/hardware/reset_errors'
     command=('source /opt/ros/jazzy/setup.bash && '
              'export ROS_DOMAIN_ID=73 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST && '
-             f"ros2 service call /hardware/reset_errors/{arm} std_srvs/srv/Trigger '{{}}'")
+             f"ros2 service call {service}/{arm} std_srvs/srv/Trigger '{{}}'")
     try:result=run('bash','-c',command,capture_output=True,timeout=10)
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError('No reply: reset result UNKNOWN; inspect status. Request may still finish.') from exc

@@ -78,6 +78,10 @@ def execution_recovery(owner, received_at, backend, *, now, wall_time,
     fault = owner.get('fault')
     feedback = owner.get('feedback_errors')
     if fault or feedback:
+        if (fault and owner.get('feedback_reset_available') is True and owner.get('enabled')
+                and owner.get('hold_requested') and not owner.get('released_sides')):
+            return {**result('fault', 'Retry CAN feedback in HOLD. Torque stays on. ' + str(fault),
+                             services_ready), 'feedback_reset_available': True}
         link = owner.get('link_recovery') or {}
         if (isinstance(link, dict) and not owner.get('link_recovery_blocked')
                 and link.get('restored') is False and link.get('phase') in

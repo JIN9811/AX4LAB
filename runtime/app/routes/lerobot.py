@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 from fastapi import FastAPI, HTTPException
+from device_bridges.lerobot.remote_inference import InferenceEndpoint, load_endpoints, resolve_endpoint, save_endpoints
 from utils.lerobot_rollout_profile import load_lerobot_rollout_profile, save_lerobot_rollout_profile
 from utils.manipulation_profile import load_manipulation_agent_profile
 from utils.operator_teleop_handoff import OperatorTeleopHandoffError
@@ -13,6 +16,14 @@ from app.lerobot_requests import (
     ManipulationAgentBridgeRequest,
     LeRobotRecordControlAPIRequest,
 )
+
+
+def validate_inference_target(req: LeRobotAPIRequest, paths) -> None:
+    if req.rollout_inference_type.strip().lower() == "remote":
+        try:
+            resolve_endpoint(paths.memory_root, req.rollout_remote_endpoint_id, req.profile_id, req.policy_type)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
 
 def _rollout_profile_from_request(req: LeRobotAPIRequest) -> dict[str, object]:
@@ -36,6 +47,7 @@ def _rollout_profile_from_request(req: LeRobotAPIRequest) -> dict[str, object]:
         "rollout_temporal_ensemble": req.rollout_temporal_ensemble,
         "rollout_temporal_ensemble_coeff": req.rollout_temporal_ensemble_coeff,
         "rollout_inference_type": req.rollout_inference_type,
+        "rollout_remote_endpoint_id": req.rollout_remote_endpoint_id,
         "rollout_rtc_execution_horizon": req.rollout_rtc_execution_horizon,
         "rollout_rtc_max_guidance_weight": req.rollout_rtc_max_guidance_weight,
         "rollout_action_queue_size_to_get_new_actions": req.rollout_action_queue_size_to_get_new_actions,
@@ -76,6 +88,7 @@ def _manipulation_profile_from_request(req: ManipulationAgentBridgeRequest) -> d
         "rollout_temporal_ensemble": req.rollout_temporal_ensemble,
         "rollout_temporal_ensemble_coeff": req.rollout_temporal_ensemble_coeff,
         "rollout_inference_type": req.rollout_inference_type,
+        "rollout_remote_endpoint_id": req.rollout_remote_endpoint_id,
         "rollout_rtc_execution_horizon": req.rollout_rtc_execution_horizon,
         "rollout_rtc_max_guidance_weight": req.rollout_rtc_max_guidance_weight,
         "rollout_action_queue_size_to_get_new_actions": req.rollout_action_queue_size_to_get_new_actions,
@@ -133,6 +146,7 @@ def _manipulation_spec_from_request(req: ManipulationAgentBridgeRequest) -> dict
         "rollout_temporal_ensemble": profile.get("rollout_temporal_ensemble"),
         "rollout_temporal_ensemble_coeff": profile.get("rollout_temporal_ensemble_coeff"),
         "rollout_inference_type": profile.get("rollout_inference_type"),
+        "rollout_remote_endpoint_id": profile.get("rollout_remote_endpoint_id"),
         "rollout_rtc_execution_horizon": profile.get("rollout_rtc_execution_horizon"),
         "rollout_rtc_max_guidance_weight": profile.get("rollout_rtc_max_guidance_weight"),
         "rollout_action_queue_size_to_get_new_actions": profile.get("rollout_action_queue_size_to_get_new_actions"),
@@ -141,6 +155,53 @@ def _manipulation_spec_from_request(req: ManipulationAgentBridgeRequest) -> dict
 
 
 def install_lerobot(app: FastAPI, services):
+    def endpoints():
+        try:
+            return load_endpoints(services.RUNTIME_PATHS.memory_root)
+        except ValueError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.get("/api/lerobot/remote-endpoints")
+    def list_remote_endpoints():
+        from scripts.lerobot_gpu_transfer import workers
+        entries = endpoints()
+        managed = workers(services.RUNTIME_PATHS.memory_root)
+        return {"ok": True, "endpoints": entries,
+                "managed": [key for key in entries if key in managed and not entries[key].deployment]}
+
+    @app.post("/api/lerobot/remote-endpoints")
+    def add_remote_endpoint(req: InferenceEndpoint):
+        with ROBOT_LOCK:
+            entries = endpoints()
+            if any(item.name.casefold() == req.name.casefold() for item in entries.values()):
+                raise HTTPException(409, "Endpoint name already exists")
+            key = uuid4().hex
+            entries[key] = req
+            save_endpoints(services.RUNTIME_PATHS.memory_root, entries)
+            return {"ok": True, "id": key, "endpoints": entries}
+
+    @app.delete("/api/lerobot/remote-endpoints/{key}")
+    def remove_remote_endpoint(key: str):
+        with ROBOT_LOCK:
+            entries = endpoints()
+            if key not in entries:
+                raise HTTPException(404, "Endpoint not found")
+            saved = load_manipulation_agent_profile(paths=services.RUNTIME_PATHS)
+            profiles = [load_lerobot_rollout_profile(paths=services.RUNTIME_PATHS), *saved["task_profiles"].values()]
+            if any(row.get("rollout_inference_type") == "remote" and
+                   row.get("rollout_remote_endpoint_id") == key for row in profiles):
+                raise HTTPException(409, "In use. Save a different target in Rollout or Manipulation first.")
+            del entries[key]
+            save_endpoints(services.RUNTIME_PATHS.memory_root, entries)
+            return {"ok": True, "endpoints": entries}
+
+    @app.post("/api/lerobot/remote-endpoints/{key}/check")
+    def check_remote_endpoint(key: str):
+        entry = endpoints().get(key)
+        if entry is None:
+            raise HTTPException(404, "Endpoint not found")
+        return services._lerobot_bridge().check_remote_endpoint(entry)
+
     @app.post("/api/lerobot/teleoperate/start")
     async def post_lerobot_teleoperate_start(req: LeRobotAPIRequest) -> dict[str, object]:
         """Start LeRobot teleoperation."""
@@ -257,6 +318,7 @@ def install_lerobot(app: FastAPI, services):
 
     def save_rollout(req):
         with ROBOT_LOCK:
+            validate_inference_target(req, services.RUNTIME_PATHS)
             return save_lerobot_rollout_profile(_rollout_profile_from_request(req), paths=services.RUNTIME_PATHS)
 
     @app.get("/api/lerobot/rollout/config")
@@ -265,6 +327,7 @@ def install_lerobot(app: FastAPI, services):
         saved = (services.RUNTIME_PATHS.memory_root / "lerobot_rollout_profile.json").exists()
         return {
             "ok": True,
+            "remote_inference_supported": True,
             "profile": load_rollout(),
             "profile_path": str(services.RUNTIME_PATHS.memory_root / "lerobot_rollout_profile.json"),
             "source": "saved_rollout_profile" if saved else "manipulation_agent_profile",

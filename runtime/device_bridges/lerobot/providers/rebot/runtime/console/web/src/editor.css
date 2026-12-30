@@ -32,6 +32,8 @@
 .execution-dock .dock-body[hidden] { display: none; }
 .execution-dock .dock-heading { min-height: 43px; }
 .execution-context { min-height: 34px; height: auto; font-size: 12px; flex-wrap: wrap; }
+.execution-context .specimen-reset { font-size: inherit; min-height: 24px; padding: 2px 8px; gap: 5px; }
+.execution-context .reset-hint { color: var(--ax-ink); }
 .service-status, .service-status > * { display: flex; align-items: center; gap: 6px; }
 .service-status { gap: 20px; margin-left: auto; }
 .service-status a { color: inherit; text-decoration: none; }
@@ -146,8 +148,13 @@
 .tree-canvas { container-type: inline-size; }
 
 /* Keep fitView inside the unobscured area, including when run history opens. */
-.editor-area .tree-canvas.mtc-task-canvas:not([hidden]) {
+.editor-area.mobile-canvas > .tree-canvas.mtc-task-canvas:not([hidden]) {
  display: grid;
+}
+@media (min-width:1001px) {
+ .editor-area > .tree-canvas.mtc-task-canvas:not([hidden]) { display: grid; }
+}
+.editor-area .tree-canvas.mtc-task-canvas:not([hidden]) {
  grid-template-rows: auto minmax(0,1fr) auto;
  min-height: 0;
 }
@@ -163,4 +170,44 @@
 .graph-status small { display: block; }
 .graph-viewport { position: relative; min-width: 0; min-height: 0; zoom: 1.25; }
 .inspector details.mtc-transfer-template { display: block; }
+.vla-status { overflow-wrap:anywhere; }
+.vla-instructions { min-width:0; max-width:100%; text-overflow:ellipsis; }
+.vla-live .vla-instructions { width:min(224px,100%); }
+.vla-live { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 14px; border-bottom:1px solid var(--line); }
+.vla-live label { display:flex; align-items:center; gap:12px; flex:1 1 300px; font-weight:600; }
+.vla-live input { flex:1; min-width:100px; }
+.vla-live output { max-width:100%; overflow-wrap:anywhere; }
 .mtc-transfer-template summary { cursor: pointer; font-weight: 600; padding: 4px; }
+
+.call-task-details {
+ display: grid;
+ gap: 5px;
+ padding: 10px 12px;
+ margin: 8px 0;
+ background: var(--ax-soft);
+ border: 1px solid var(--ax-line);
+ border-radius: 6px;
+ overflow-wrap: anywhere;
+}
+.call-task-details span { color: var(--ax-muted); font-size: 12px; }
+.call-task-details span:last-child { color: var(--ax-action); }
+.call-task-picker .field { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.call-task-picker .field small { font-size: 12px; }
+.node-heading .call-revision { color: var(--ax-action); font-size: 12px; }
+.bt-node .node-detail.call-target {
+ display: -webkit-box;
+ -webkit-box-orient: vertical;
+ -webkit-line-clamp: 2;
+ white-space: normal;
+ overflow-wrap: anywhere;
+ line-height: 1.35;
+}
+
+.contact-feedback { padding: 8px 0; font-size: 12px; }
+.contact-feedback > div {
+ display: grid;
+ grid-template-columns: repeat(2,minmax(0,1fr));
+ gap: 3px 12px;
+ margin: 6px 0;
+ font-variant-numeric: tabular-nums;
+}

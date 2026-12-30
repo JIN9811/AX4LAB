@@ -111,3 +111,39 @@ async def test_disappearing_model_after_ready_is_not_reported_loaded(monkeypatch
     monkeypatch.setattr(runtime, "model_statuses", status_after_restart)
     with pytest.raises(RuntimeError, match="not ready"):
         await runtime.load_model("local")
+
+
+@pytest.mark.asyncio
+async def test_retained_terminal_pods_do_not_hold_a_load_or_unload(monkeypatch):
+    runtime = manager()
+    pods = [{"metadata": {"name": "old"}, "status": {"phase": "Failed", "reason": "Evicted"}},
+            {"metadata": {"name": "done"}, "status": {"phase": "Succeeded"}}]
+
+    async def kubectl(*args, timeout_s):
+        return json.dumps({"items": pods} if args[1] == "pods" else {})
+
+    monkeypatch.setattr(runtime, "_kubectl", kubectl)
+    await runtime._wait_for_deployment_pods_deleted("existing-model", timeout_s=0)
+    pods.append({"metadata": {"name": "active"}, "status": {"phase": "Running"}})
+    with pytest.raises(RuntimeError, match=r"terminate: \['active'\]"):
+        await runtime._wait_for_deployment_pods_deleted("existing-model", timeout_s=0)
+
+
+@pytest.mark.asyncio
+async def test_disk_pressure_on_every_node_reports_scheduler_reason(monkeypatch):
+    runtime = manager()
+    key = "node.kubernetes.io/disk-pressure"
+    nodes = [{"spec": {"taints": [{"key": key, "effect": "NoSchedule"}]}}]
+    pod = {}
+
+    async def kubectl(*args, timeout_s):
+        return json.dumps({"items": nodes} if args[1] == "nodes" else {"spec": {"template": {"spec": pod}}})
+
+    monkeypatch.setattr(runtime, "_kubectl", kubectl)
+    with pytest.raises(RuntimeError, match="DiskPressure"):
+        await runtime._check_disk_pressure("existing-model")
+    pod["tolerations"] = [{"key": key, "operator": "Exists"}]
+    await runtime._check_disk_pressure("existing-model")
+    pod.clear()
+    nodes.append({"spec": {}})
+    await runtime._check_disk_pressure("existing-model")

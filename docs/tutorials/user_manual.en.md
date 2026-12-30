@@ -314,6 +314,16 @@ Save standalone rollout settings and per-task defaults in their respective panel
 
 ![Task-specific Manipulation Agent Bridge settings](../gui/assets/screenshots/2026-12-22/lerobot-agent-bridge.png)
 
+**Optional remote SmolVLA inference** — **Local** is the default. Cameras, recording, interpolation and robot control stay on this workstation. The remote policy receives observations and the instruction and returns action chunks.
+
+- Under **Inference servers → Add endpoint**, enter a name and Zenoh address (e.g. `tcp/127.0.0.1:17447` for an SSH tunnel). A server is independent of the robot profile. The client discovers its active model and action rate when connecting. Existing pinned deployments still work.
+- For externally operated servers, start the policy server and tunnel before using **Check**. For managed servers, the MTC **Load** operation starts both.
+- Select the deployment under **Inference target**. Use **Save Rollout Defaults** for standalone runs. The MAN selector saves automatically per task. Remote runs use the deployment's action rate and chunk mode, with no automatic fallback to a local checkpoint.
+
+**MTC task editor → VLA** — Choose Local or a managed remote under **Inference server**, then choose `model.safetensors` under **Model file**. **Load** does not connect to a robot. For a managed remote, the worker transfers only the inference files, verifies their checksums and loads the model on the server GPU. It reuses cached files. Local and managed remote inference require CUDA; neither falls back to CPU.
+
+Use **Play loaded** to reuse the policy, or **Load & play** for a single step. **Live instruction → Apply instruction** changes only the active playback. **Unload** stops the worker-owned server and tunnel but retains the cached checkpoint. [Worker setup and robot binding](../../runtime/device_bridges/lerobot/providers/rebot/runtime/docs/vla-node.md)
+
 **Checkpoint** — the task-specific saved configuration matches the intended next
 session. Inspect MAN's live telemetry, policy tracking and artifacts during a real
 run. A 3D robot display alone does not prove grasp or placement success.

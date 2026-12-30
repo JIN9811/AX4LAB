@@ -15,6 +15,7 @@ class RunsTests(unittest.TestCase):
         self.store.save('demo',task(dict(id='pick',type='MtcTransfer',label='Pick',children=[],
             params=dict(arm='left',source='table',destination='utm_platen',operation='run'))),1)
         self.assertEqual(self.store.list()[0]['pick_arm'],'left')
+        self.assertTrue(self.store.list()[0]['resets_specimen'])
         token='left_tcp:'+'a'*64
         self.rt.health=lambda:dict(connected=True,ready=True,mode='planning',attachment=token)
         calls=[]
@@ -50,8 +51,13 @@ class RunsTests(unittest.TestCase):
         with self.assertRaisesRegex(Conflict,'Not released'):self.c.start('demo',2,'planning')
         self.assertFalse(hasattr(self.rt,'args'))
         self.assertIsNone(self.c.current())
-        self.rt.prepare_pick=lambda:None
-        self.assertEqual(self.c.start('demo',2,'planning')['status'],'STARTING')
+        prepared=[]
+        self.rt.prepare_pick=lambda:prepared.append('reset')
+        run=self.c.start('demo',2,'planning')
+        self.assertEqual(run['status'],'STARTING')
+        self.assertEqual(prepared,['reset'])
+        self.assertEqual([e['message'] for e in run['events']],['Task specimen reset before pickup.'])
+        self.assertEqual(run['node_states'],{})
 
     def test_held_or_plan_only_does_not_begin_a_new_specimen(self):
         self.rt.health=lambda:dict(connected=True,ready=True,plan_ready=True,mode='planning')
@@ -61,7 +67,9 @@ class RunsTests(unittest.TestCase):
                                                payload='specimen',gripper_mode='preserve')),
                 dict(type='MtcTransfer',params=dict(arm='left',source='table',destination='utm_platen',operation='plan'))],2):
             self.store.save('demo',task(dict(node,id='step',label='step',children=[])),revision-1)
-            self.c.start('demo',revision,'planning')
+            run=self.c.start('demo',revision,'planning')
+            self.assertFalse(self.store.list()[0].get('resets_specimen'))
+            self.assertEqual(run['events'],[])
             self.rt.done('SUCCEEDED','')
     def test_recording_blocks_execution_even_if_status_becomes_stale(self):
         self.rt.teaching_status=lambda:{'available':False,'recording':True}

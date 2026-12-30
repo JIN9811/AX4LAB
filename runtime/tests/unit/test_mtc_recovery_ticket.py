@@ -102,6 +102,68 @@ def test_recovery_is_serialized(cell):
     assert recover(Console()).status_code == 200
 
 
+class IdleConsole(Console):
+    def __init__(self):
+        super().__init__()
+        self.state = dict(active_run=None,backend=dict(ready=True,busy=False,unresolved=False,
+                          recovery_required=False,execution_recovery={"state":"ready"}))
+
+    async def request(self, method, path, **kwargs):
+        if path == "/status":
+            self.calls.append((method,path,kwargs.get("target")))
+            return response(200,self.state)
+        if path == "/runs" and method == "POST":
+            self.calls.append((method,path,kwargs.get("target")))
+            return response(200,dict(id="manual-2",status="STARTING",execution_target="physical"))
+        return await super().request(method,path,**kwargs)
+
+
+def test_failed_job_at_ready_releases_without_retrying_motion(cell):
+    reserve(cell)
+    console=IdleConsole()
+    reply=asyncio.run(task_console.manual_request(console,"GET","/runs/manual-1",target="physical"))
+    assert reply.as_httpx().json()["status"]=="FAILED"
+    assert cell.occupied()==[]
+    assert console.calls==[("GET","/runs/manual-1","physical"),("GET","/status","physical")]
+
+
+def test_missed_final_poll_does_not_block_the_next_click(cell):
+    reserve(cell)
+    console=IdleConsole()
+    reply=asyncio.run(task_console.manual_request(console,"POST","/runs",target="physical"))
+    assert reply.status_code==200 and cell.pending_mtc_run()=="manual-2"
+    assert [path for method,path,_ in console.calls if method=="POST"]==["/runs"]
+    assert not cell.settle_idle_mtc(console.run,console.state)
+    assert cell.pending_mtc_run()=="manual-2"
+
+
+@pytest.mark.parametrize("change",[{"busy":True},{"ready":False},{"unresolved":True},
+                                   {"recovery_required":True},{"execution_recovery":{"state":"hold"}}])
+def test_not_ready_never_resends_or_discards_failed_job(cell,change):
+    reserve(cell)
+    console=IdleConsole()
+    console.state["backend"].update(change)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(task_console.manual_request(console,"POST","/runs",target="physical"))
+    assert exc.value.status_code==409 and cell.pending_mtc_run()=="manual-1"
+    assert all(method=="GET" for method,_,_ in console.calls)
+
+
+def test_torque_off_gripper_rejection_settles_only_its_start(monkeypatch,cell,tmp_path):
+    from types import SimpleNamespace
+    from device_bridges.lerobot.providers.rebot import provider as mod
+    provider=mod.RebotProvider(paths=SimpleNamespace(runtime_root=tmp_path,workcell_root=tmp_path))
+    reply=SimpleNamespace(returncode=3,stdout="",stderr='RS_FEEDBACK_ONLY: {"pid":335,"message":"No feedback"}\n')
+    monkeypatch.setattr(mod.subprocess,"run",lambda *args,**kwargs:reply)
+    key=cell.begin_manual("rs.service.start")
+    result=provider.service_action("planning","start",{})
+    assert result["success"] is False and result["failure_code"]=="RS_FEEDBACK_ONLY"
+    assert "not_dispatched" not in result and cell.record_manual(key,result,synchronous=True)
+    key=cell.begin_manual("rs.run.start")
+    assert not cell.record_manual(key,result,synchronous=True)
+    assert cell.occupied()==["utm_platen"]
+
+
 @pytest.mark.parametrize("target", ["physical","isaac"])
 def test_bridge_recovery_advertises_its_own_route_and_same_target(monkeypatch,cell,target):
     from fastapi import FastAPI

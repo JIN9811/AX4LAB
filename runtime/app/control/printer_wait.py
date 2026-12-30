@@ -215,6 +215,7 @@ class PrinterCompletion:
         *,
         started_seen: bool,
         expected_job_names: tuple[str, ...] = (),
+        cooling_task_id: str = "",
     ) -> dict[str, Any]:
         fields = cls._printer_completion_progress_fields(status_payload)
         state = str(fields.get("state") or "").strip()
@@ -247,6 +248,10 @@ class PrinterCompletion:
             }
         if failure_code == "BAMBU_CONNECTION_INFO_REQUIRED":
             return {"status": "failed", **fields, "job_matches_current": job_matches_current, "message": failure_code}
+        if (upper in {"PAUSE", "PAUSED"} and status_payload.get("park_cooling_active") is True
+                and cooling_task_id and fields["task_id"] == cooling_task_id and job_matches_current is True):
+            return {**fields, "status": "running", "failure_code": "", "job_matches_current": True,
+                    "message": "Cooling the bed before lowering."}
         if (upper in {"PAUSE", "PAUSED"} or status_payload.get("failure_code") == "BAMBU_DEVICE_ERROR"
                 or (status_payload.get("error_fields_observed") is True
                     and status_payload.get("device_error") not in (0, None, "", "0", "0x0", "0x00000000"))):
@@ -426,6 +431,7 @@ class PrinterCompletion:
                 self._park_status(specimen_payload, status_payload) if supplied else status_payload,
                 started_seen=started_seen,
                 expected_job_names=expected_job_names,
+                cooling_task_id=bound_task_id if print_result.get("monitored_park") else "",
             )
             observed_task_id = str(classified.get("task_id") or "")
             polls += 1

@@ -1,11 +1,38 @@
-"""Native LeRobot CLI boundary: scoped keyboard input and startup cleanup.
-
-No action processing or motor settings are changed. Native factories and loops
-are reused; the outer finally also covers connect(), before upstream's finally.
-"""
+"""Native CLI boundary for input, live leader selection and connection cleanup."""
 import importlib
+import json
+import os
+from pathlib import Path
 import signal
 import sys
+import time
+
+
+def arm_mapping_reader(path):
+    """Follow only the explicit pairing flag. Do not reopen devices on profile edits."""
+    check_at, stamp = 0.0, None
+
+    def read():
+        nonlocal check_at, stamp
+        now = time.monotonic()
+        if now < check_at:
+            return None
+        check_at = now + 0.2
+        try:
+            updated = path.stat().st_mtime_ns
+            if stamp == updated:
+                return None
+            profile = json.loads(path.read_text(encoding='utf-8'))['profiles']['rebot_b601_rs']
+            teleop = profile['native_settings']['config']['teleop']
+            if teleop['type'] != 'bi_rebot_102_leader':
+                return None
+            value = teleop['swap_arms']
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        stamp = updated
+        return value if isinstance(value, bool) else None
+
+    return read
 
 
 def cleanup(devices):
@@ -46,6 +73,10 @@ def run(module):
         def tracked(*args, factory=original, **kwargs):
             device = factory(*args, **kwargs)
             devices.append(device)
+            if (getattr(device, 'name', '') == 'bi_rebot_102_leader'
+                    and getattr(module, '__name__', '').endswith('lerobot_teleoperate')):
+                default = Path(__file__).resolve().parents[2] / 'memory/lerobot_device_ports.json'
+                device.mapping_reader = arm_mapping_reader(Path(os.getenv('REBOT_NATIVE_MEMORY', default)))
             return device
         setattr(module, name, tracked)
     try:

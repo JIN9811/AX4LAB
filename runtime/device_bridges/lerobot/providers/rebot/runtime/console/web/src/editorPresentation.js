@@ -1,12 +1,19 @@
 // Presentation only: execution/readiness remains in the existing runtime.
-export function executionLabel(root) {
+import {callTarget} from './model';
+
+export function executionLabel(root,tasks=[]) {
  const kinds=new Set();
  function visit(node){
   if(!node)return;
   const p=node.params??{};
-  if(['MtcTask','MtcTransfer','MtcPrinterPick'].includes(node.type))kinds.add(p.operation==='run'?'run':'plan');
+  if(node.type==='CallTask') {
+   callTarget(node,tasks)?.call_profile?.forEach(visit);
+   return;
+  }
+  if(['MtcTask','MtcTransfer','MtcPrinterPick','MoveUntilContact','ForceControlledMove'].includes(node.type))kinds.add(p.operation==='run'?'run':'plan');
   else if(node.type==='GraspCandidate')kinds.add(p.mode==='execute'?'run':'plan');
   else if(node.type==='MtcMerge')kinds.add('plan');
+  else if(node.type==='VLA')kinds.add(['play','load_play'].includes(p.operation)?'run':'vision');
   else if(['MoveTo','ReplayTrajectory','Gripper'].includes(node.type))kinds.add('run');
   else if(['GraspModel','GraspDetect'].includes(node.type))kinds.add('vision');
   (node.children??[]).forEach(visit);

@@ -213,6 +213,9 @@ def shutdown_search(node, executor, ros, loaders=(), *, timeout=12.):
     actions = [(f'D405 {name}', camera.close) for name, camera in unique.values()]
     if getattr(node, 'face_dialog', None) is not None:
         actions.append(('face dialog', node.face_dialog.close))
+    receiver = getattr(node, 'target_receiver', None)
+    if receiver is not None:
+        actions.append(('joint feedback', receiver.close))
     errors += close_all(actions, timeout=8.)
     errors += close_all([('ROS executor', lambda: executor.shutdown(timeout_sec=2.))], timeout=3.)
     errors += close_all([('ROS node', node.destroy_node)], timeout=3.)

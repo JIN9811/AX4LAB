@@ -18,6 +18,18 @@ evidence in their existing configured artifact, output, and run roots. Schemas,
 workspace assets, managed replay, background training, and Isaac helper scripts
 stay at their existing repository paths and are referenced rather than copied.
 
+The twelve numbered LeRobot sections are shared across profiles. B601 dual-arm
+and Quest use the workcell scene in **Isaac Link**. Start the workcell service
+before linking the viewer. **Use current workcell in Isaac Lab** snapshots both
+layout and bed revisions and selects the resulting USD stage for that profile.
+**Download scene** saves the world-frame JSON. The stage references the installed
+robot and equipment assets. The viewer reads measured joints when available.
+
+The native runner owns teleoperation and recording. Visualization and training
+use the common dataset workers. For B601 policy execution use the VLA action in
+Tasks / MTC. Test mode uses the virtual rollout bridge. The Quest controller
+continues to require its paired input tickets.
+
 Installing this source package does not install or configure robot, camera,
 LeRobot CLI, Isaac, or W&B integrations. The requirements file only declares
 Python dependencies; live execution still requires the existing configuration,

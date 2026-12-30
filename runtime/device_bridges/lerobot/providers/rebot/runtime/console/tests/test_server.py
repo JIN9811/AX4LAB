@@ -50,6 +50,18 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.req('POST',path,{},headers)[0],409)
         self.assertEqual(calls,['recover'])
 
+    def test_idle_controller_recovery_runs_without_http_polling(self):
+        calls = []
+        done = threading.Event()
+        def recover():
+            calls.append('feedback')
+            done.set()
+        self.rt.recover_idle_feedback = recover
+        self.rt.idle_feedback_due = lambda: not done.is_set()
+        self.assertTrue(done.wait(2.))
+        self.assertIsNone(self.runs.current())
+        self.assertEqual(calls, ['feedback'])
+
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.store=TaskStore(Path(self.tmp.name));self.rt=Runtime();self.rt.states=lambda:{'states':[],'available':True,'message':''};self.runs=RunController(self.store,self.rt)
         self.s=make_server(('127.0.0.1',0),self.store,self.runs,self.rt,Path(self.tmp.name));self.t=threading.Thread(target=self.s.serve_forever,daemon=True);self.t.start();self.port=self.s.server_address[1]

@@ -1,0 +1,90 @@
+.dock-heading .skills-toggle { flex:none; white-space:nowrap; padding:4px 10px; gap:6px; font-size:12px; }
+.skills-toggle svg,.physical-skills [data-state="armed"] { color:var(--ax-action); }
+.skills-toggle .lucide-circle-dot,.physical-skills [data-state="recording"],.physical-skills [role=alert] { color:var(--ax-error); }
+.modal:has(.physical-skills) { width: min(930px,95vw); padding:20px 24px; }
+.modal:has(.physical-skills) > header { margin-bottom:12px; }
+.physical-skills { font-size:13px; display:grid; gap:14px; }
+.physical-skills section { border-top:1px solid var(--ax-line); padding-top:16px; display:grid; gap:12px; min-width:0; }
+.physical-skills h3 { color:var(--ax-ink); font-size:14px; margin:0; }
+.physical-skills p,.physical-skills span,.physical-skills label { color:var(--ax-muted); margin:0; font-size:12px; }
+.physical-skills label { display:grid; gap:6px; }
+.physical-skills input,.physical-skills select { width:100%; min-width:0; }
+.physical-skills button { gap:6px; font-size:12px; white-space:nowrap; }
+.skill-heading,.skill-tools,.skill-status { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.skill-heading { justify-content:space-between; }
+.skill-heading select { width:auto; max-width:100%; }
+.skill-status { gap:14px; }
+.skill-status button { margin-left:auto; }
+.skill-views { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:10px auto; }
+.skill-views div { aspect-ratio:4/3; background:var(--ax-bg); }
+.skill-views figure { margin:0; min-width:0; }
+.skill-views figcaption { margin-top:5px; color:var(--ax-muted); font-size:12px; }
+.modal .physical-skills>div { display:grid; gap:12px; min-width:0; }
+.skill-views img { display:block; width:100%; height:100%; object-fit:contain; }
+.skill-form,.skill-review { display:grid; gap:12px; grid-template-columns: 1.2fr 1fr 1fr; }
+.skill-episode-form { grid-template-columns:minmax(120px,.65fr) minmax(175px,1.3fr) minmax(0,1fr) minmax(0,1fr); }
+.skill-label-source { display:grid; gap:8px 12px; grid-template-columns:minmax(175px,30%) minmax(0,1fr); }
+.skill-label-source p { grid-column:1/-1; }
+.skill-label-source .skill-group-summary { grid-column:auto; align-self:end; padding-block:9px; }
+.skill-groups { grid-column:1/-1; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; }
+.physical-skills .skill-groups label { position:relative; min-width:0; display:flex; align-items:center; }
+.physical-skills .skill-groups label span { position:absolute; left:10px; pointer-events:none; font-variant-numeric:tabular-nums; color:var(--ax-action); }
+.physical-skills .skill-groups label input,#physical-skills-tab .panel .skill-groups label input:not([type]) { padding-left:38px; }
+.skill-list .skill-group-row,#physical-skills-tab .skill-list .skill-row.skill-group-row { grid-template-columns:106px minmax(0,1fr); }
+.physical-skills .skill-group-row input:last-child,#physical-skills-tab .skill-list .skill-row.skill-group-row input:last-child {grid-column:2;}
+.skill-progress { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.skill-progress progress { width:128px; height:8px; accent-color:var(--ax-action); }
+.skill-dataset strong { color:var(--ax-ok); margin-right:6px; }
+.skill-picker { position:relative; min-width:0; }
+.skill-options { position:absolute; z-index:8; inset:calc(100% + 4px) 0 auto; padding:4px; background:var(--ax-panel);
+ border-radius:var(--ax-control-radius); border:1px solid var(--ax-control); box-shadow:0 6px 18px #13264b1c;
+ max-height:min(38vh,330px); overflow-y:auto; overscroll-behavior:contain; }
+#physical-skills-tab .panel .skill-options button { width:100%; justify-content:start; white-space:normal;
+ text-align:left; border:none; min-height:34px; font-weight:400; padding:7px 10px; }
+#physical-skills-tab .panel .skill-options button[aria-pressed=true] { background:var(--ax-selected); color:var(--ax-action); font-weight:600; }
+.skill-preview strong { font-size:12px; margin-top:6px; }
+.skill-review { grid-template-columns: minmax(230px,30%) minmax(0,1fr); }
+.skill-preview { display:grid; align-content:start; gap:6px; }
+.skill-preview img { width:100%; aspect-ratio:1.6; object-fit:contain; background:var(--ax-bg); }
+.skill-preview input[type=range] { padding:0; height:16px; accent-color:var(--ax-action); }
+.skill-list { overflow:auto; max-height:300px; }
+.skill-row { display:grid; grid-template-columns:86px minmax(80px,20%) 1fr; gap:6px; padding:4px; border-radius:5px; }
+.skill-row[aria-current=true] { background:var(--ax-selected); }
+.skill-row[aria-current=true] button { color:var(--ax-action); border-color:var(--ax-action); }
+.physical-skills code { overflow-wrap:anywhere; color:var(--ax-ok); font-size:12px; }
+@media(max-width:1120px){
+ .skill-groups { grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr)); }
+ .skill-episode-form { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media(max-width:740px){
+ .skill-form,.skill-review,.skill-label-source { grid-template-columns:1fr; }
+ .skill-preview img { max-height:155px; }
+ .skill-row input:last-child { grid-column:1/-1; }
+ .skill-row { grid-template-columns:96px 1fr; }
+}
+.skill-capture { display:flex; align-items:flex-end; flex-wrap:wrap; gap:10px 24px; }
+.skill-capture [role=group] { min-height:40px; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; }
+.skill-capture [role=group] label { display:flex; align-items:center; gap:7px; cursor:pointer; }
+.skill-capture input[type=checkbox] { width:16px; height:16px; accent-color:var(--ax-action); margin:0; }
+.skill-node-editor { min-width:0; display:grid; gap:8px; }
+.skill-node-editor .skill-heading input { max-width:240px; }
+.skill-nodes { overflow:auto; max-height:310px; border-block:1px solid var(--ax-line); scrollbar-gutter:stable; }
+.skill-nodes label { grid-template-columns:minmax(0,35%) minmax(0,1fr); align-items:center; gap:12px; padding:7px 9px; }
+.skill-nodes label + label { border-top:1px solid var(--ax-line); }
+.skill-nodes .skill-node-parent { background:var(--ax-selected); }
+.skill-nodes label span { min-width:0; }
+.skill-nodes small,.skill-node-key { color:var(--ax-muted); font:11px/1.45 ui-monospace,monospace; overflow-wrap:anywhere; grid-column:1/-1; display:block; }
+@media (max-width:660px) {
+ .skill-nodes label { grid-template-columns:minmax(0,1fr); gap:4px; }
+ .skill-node-editor .skill-heading input { max-width:none; }
+}
+.skill-auto { display:grid; gap:10px; border-block:1px solid var(--ax-line); padding:10px 0; min-width:0; }
+.skill-auto .skill-heading label { display:flex; align-items:center; gap:8px; font-weight:600; color:var(--ax-ink); }
+.skill-auto input[type=checkbox] { width:16px; height:16px; accent-color:var(--ax-action); margin:0; }
+.skill-reset-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) 36px; gap:10px; align-items:end; }
+.skill-reset-row select { text-overflow:ellipsis; }
+.skill-auto .skill-heading span { flex:1 1 280px; }
+@media(max-width:720px) {
+ .skill-reset-row { grid-template-columns:minmax(0,1fr) 36px; }
+ .skill-reset-row .skill-picker:first-child { grid-column:1/-1; }
+}

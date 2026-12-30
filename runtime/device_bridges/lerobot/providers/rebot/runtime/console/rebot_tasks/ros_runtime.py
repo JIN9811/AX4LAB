@@ -22,8 +22,9 @@ from .connector import (ConnectorUnavailable, GRASP_BACKENDS, GRASP_MODELS, GRAS
                         RecoveryState, capture_args, recovery_args)
 from .model import MTC_HELD_HOME, MTC_HELD_SOURCES, MTC_TRANSFER_ZONES, valid_id
 from .mtc_graph import validate_graph
+from .contact import CONTACT_TYPES, FRAMES
 from .recording_guard import RecordingGuard, valid_status
-from .store import Conflict
+from .store import Conflict, PickupPreparationBusy
 from .stl_library import valid_stl_id
 from .runtime_build import expected_build_id, build_error
 from .execution_recovery import execution_recovery, home_supported
@@ -50,12 +51,15 @@ class RosRuntime:
         self.pending_trajectories = None; self.trajectories_sent = 0.
         self.requests = {}; self.pending_info = None; self.pending_states = None; self.info_sent = 0.; self.states_sent = 0.
         self.node = Node('rebot_task_console_api')
+        self.contact_hint = self.node.create_publisher(String, '/grasp_search/contact_hint', 1)
         self.action = ActionClient(self.node, ExecuteTree, '/bt_console/execute_tree')
         self.info_client = self.node.create_client(Trigger, '/bt_console/info')
+        self.alignment_client = self.node.create_client(SetParametersAtomically, '/grasp_search/align_printers')
         self.specimen_reset_client = self.node.create_client(Trigger, '/grasp_search/reset_specimen')
         self.prepare_pick_client = self.node.create_client(Trigger, '/grasp_search/prepare_pick')
         self.empty_pick_client = self.node.create_client(SetParametersAtomically, '/grasp_search/prepare_empty_pick')
         self.mtc_recovery_clients = {step: self.node.create_client(Trigger, path) for step, path in (
+            ('communication', '/hardware/reset_communication'),
             ('check', '/grasp_search/recovery_check'), ('rearm', '/planning/rearm'),
             ('search', '/grasp_search/reconcile'), ('native', '/bt_console/reconcile'))}
         self.pause_client = self.node.create_client(SetParametersAtomically, '/bt_console/pause')
@@ -106,10 +110,14 @@ class RosRuntime:
             pending = pending or any(not request.get('finished') for request in getattr(self, 'requests', {}).values())
             owner = getattr(self, '_owner_status', {})
             needs_rearm = owner.get('enabled') is True and owner.get('hold_requested') is True
+            needs_feedback = owner.get('feedback_reset_available') is True
             backend['execution_recovery'] = execution_recovery(
                 owner, getattr(self, '_owner_received', 0.), backend,
                 now=time.monotonic(), wall_time=time.time(), pending=pending,
-                services_ready=bool(self._recovery_services_ready(clients, needs_rearm) and self._mtc_fresh()))
+                services_ready=bool(self._recovery_services_ready(clients, needs_rearm)
+                                    and (not needs_feedback or ('communication' in clients
+                                         and clients['communication'].service_is_ready()))
+                                    and self._mtc_fresh()))
             if backend['execution_recovery']['state'] in ('fault','torque_off','hold'):
                 backend['ready'] = False
             return backend
@@ -121,15 +129,33 @@ class RosRuntime:
             value = json.loads(message.data, parse_constant=invalid_constant)
             if not isinstance(value, dict):
                 return
-            # Retain only the tiny status fields needed by the GUI, not raw motor arrays.
+            # Keep only the latest six torques per side for the contact inspector.
             keys = ('timestamp', 'enabled', 'hold_requested', 'released_sides', 'off_unconfirmed', 'fault',
                     'feedback_errors', 'tracking', 'recovery', 'teaching', 'teaching_rearm',
                     'gravity_compensation', 'gravity_ready', 'side_errors', 'link_recovery',
-                    'link_recovery_blocked')
+                    'link_recovery_blocked', 'force_control_version', 'feedback_reset_available')
             with self.lock:
+                samples = value.get('joint_torque')
+                self._torques = {s: (row.get('stamp'),row.get('torque_nm'))
+                                 for s,row in (samples.items() if isinstance(samples,dict) else ())
+                                 if s in ('left','right') and isinstance(row,dict)}
                 self._owner_status = {key: value[key] for key in keys if key in value}
                 self._owner_status['home_supported'] = home_supported(value)
                 self._owner_received = time.monotonic()
+                # Only the owner can classify an idle, retained CAN read gap.
+                # Track the incident through its asynchronous HOLD confirmation.
+                link = value.get('link_recovery') or {}
+                if value.get('feedback_reset_available') is True and value.get('fault'):
+                    if getattr(self, '_idle_gap', None) != value['fault']:
+                        self._idle_gap = value['fault']
+                        self._gap_stamp = value.get('timestamp', 0.)
+                        self._gap_retry_at = self._owner_received + .5
+                elif (value.get('fault') or not isinstance(link, dict)
+                      or link.get('phase') != 'hold_restored' or not link.get('restored')
+                      or link.get('recovered_at', 0.) < getattr(self, '_gap_stamp', 0.)):
+                    self._idle_gap = None
+                if getattr(self, '_feedback_changed', None) is not None:
+                    self._feedback_changed.notify_all()
         except (ValueError, TypeError):
             pass
 
@@ -233,6 +259,68 @@ class RosRuntime:
             if not future.done():future.cancel()
             if self._mtc_recovery_pending is future:self._mtc_recovery_pending=None
 
+    def idle_feedback_due(self):
+        """Cheap notification for the console loop. No ROS calls or motor I/O."""
+        return (self.mode == 'planning' and bool(getattr(self, '_idle_gap', None))
+                and time.monotonic() >= self._gap_retry_at)
+
+    def feedback_restored_since(self, started):
+        """Require the owner's stationary HOLD receipt for this run."""
+        with self.lock:
+            link = self._owner_status.get('link_recovery') or {}
+            return (link.get('phase') == 'hold_restored' and link.get('restored') is True
+                    and started <= link.get('recovered_at', 0.) <= time.time())
+
+    def settle_idle_feedback(self, stopping):
+        """Resolve an idle read gap between episodes, before submitting any goal."""
+        if not getattr(self, '_idle_gap', None):
+            return
+        deadline = time.monotonic() + RECOVERY_ACK_TIMEOUT
+        while (self._idle_gap and not stopping.is_set() and time.monotonic() < deadline):
+            try:
+                self.recover_idle_feedback()
+            except ConnectorUnavailable:
+                # Planner and owner publish asynchronously. Recheck their
+                # current status on the next tick, never replay the last goal.
+                pass
+            if self._idle_gap:
+                stopping.wait(.1)
+
+    def recover_idle_feedback(self):
+        """Use the same recovery services as the button. Never resend an action."""
+        with self.lock:
+            if not self.idle_feedback_due():
+                return False
+            self._gap_retry_at = time.monotonic() + 1.
+            backend = self.health()
+            state = backend['execution_recovery']
+            owner = self._owner_status
+            if (backend.get('busy') or backend.get('unresolved') or backend.get('attachment')
+                    or (self._mtc_heartbeat or {}).get('attachment')
+                    or owner.get('enabled') is not True or owner.get('released_sides')
+                    or owner.get('feedback_errors') or any(owner.get('tracking', {}).values())):
+                return False
+            if state['state'] == 'ready':
+                self._idle_gap = None
+                return False
+            if not state['recoverable']:
+                return False
+            retry = state.get('feedback_reset_available') and owner.get('fault') == self._idle_gap
+            # The planner status may trail a successful owner response. Only
+            # reconcile this incident, never a user HOLD or a later fault.
+            link = owner.get('link_recovery') or {}
+            reconcile = (not owner.get('fault') and state['state'] == 'hold'
+                         and link.get('phase') == 'hold_restored' and link.get('restored')
+                         and link.get('recovered_at', 0.) >= self._gap_stamp)
+            if not (retry or reconcile):
+                return False
+            stamp = self._gap_stamp
+        self.recover_mtc()
+        with self.lock:
+            if self._gap_stamp == stamp and self.health()['execution_recovery']['state'] == 'ready':
+                self._idle_gap = None
+        return True
+
     def recover_mtc(self):
         """Reconcile an interrupted task in place; never retry it or move Home."""
         with self.lock:
@@ -247,6 +335,24 @@ class RosRuntime:
                 return {'motion_executed': False, 'message': '이미 실행 준비 상태입니다. 현재 자세를 유지합니다.'}
             if self.mode != 'planning' or not self._recovery_services_ready(self.mtc_recovery_clients, False):
                 raise ConnectorUnavailable('복구 서비스가 연결되지 않았습니다. MTC·비전·제어기 연결을 확인하세요.')
+            retry_feedback = getattr(self, '_owner_status', {}).get('feedback_reset_available') is True
+            if retry_feedback:
+                recovery = self.health()['execution_recovery']
+                if not (recovery.get('feedback_reset_available') and recovery['recoverable']):
+                    raise ConnectorUnavailable('Waiting for the CAN feedback recovery service in HOLD.')
+                if getattr(self, '_feedback_changed', None) is None:
+                    self._feedback_changed = threading.Condition(self.lock)
+                previous = self._owner_status['timestamp']
+        if retry_feedback:
+            # Acknowledging the retry only starts the owner's stationary feedback check.
+            # Wait for its actual outcome before asking the planner to rearm.
+            self._recovery_trigger(self.mtc_recovery_clients['communication'], 'communication')
+            with self._feedback_changed:
+                if not self._feedback_changed.wait_for(
+                        lambda: self._owner_status.get('timestamp', 0.) > previous
+                        and self._owner_status.get('fault') == '' and not self._owner_status.get('feedback_errors'),
+                        timeout=RECOVERY_ACK_TIMEOUT):
+                    raise ConnectorUnavailable('Waiting for confirmed CAN feedback. Torque unchanged.')
         checked=self._recovery_trigger(self.mtc_recovery_clients['check'], 'check')
         try:condition=json.loads(checked.message)
         except (ValueError,TypeError):condition={}  # Older worker: retain its rearm sequence.
@@ -317,6 +423,8 @@ class RosRuntime:
             return
         reply = self._grasp_request(self.prepare_pick_client, Trigger.Request(), mutation=True, timeout=15.)
         if not reply or reply.success is not True:
+            if reply and reply.message == 'Specimen cleanup waits for completed, idle work':
+                raise PickupPreparationBusy(reply.message)
             raise Conflict(reply.message if reply else 'Specimen preparation unavailable.')
 
     def reset_specimen(self):
@@ -408,6 +516,26 @@ class RosRuntime:
             raise ValueError('Unsupported grasp model change.')
         return self._grasp_model_response(operation)
 
+    def alignment_status(self):
+        with self.lock:
+            if not self._mtc_fresh():
+                raise ConnectorUnavailable('Printer alignment worker unavailable')
+            return {'job': self._mtc_heartbeat.get('alignment'), 'busy': self._mtc_heartbeat['worker_busy']}
+
+    def align_printers(self, payload):
+        with self.lock:
+            if (not self._mtc_fresh() or self._mtc_heartbeat['worker_busy']
+                    or self._mtc_heartbeat['recovery_required'] or self.info.get('busy')
+                    or self.info.get('unresolved') or self._mtc_recovery_waiting()
+                    or any(not r.get('finished') for r in self.requests.values())):
+                raise Conflict('Finish or recover the current motion before printer alignment')
+        arg = Parameter('alignment', value=json.dumps(payload, allow_nan=False)).to_parameter_msg()
+        response = self._grasp_request(self.alignment_client,
+            self.alignment_client.srv_type.Request(parameters=[arg]), mutation=True, timeout=5.)
+        if not response or not response.result.successful:
+            raise Conflict(response.result.reason if response else 'Alignment acknowledgement unavailable')
+        return {'job': json.loads(response.result.reason)}
+
     def camera_status(self):
         with self.lock:
             status = self._camera_heartbeat
@@ -463,7 +591,8 @@ class RosRuntime:
         return details
 
     def _mtc_blocks_workflow(self):
-        return self.mode == 'planning' and bool(self._mtc_heartbeat and self._mtc_heartbeat['job']['busy'])
+        return self.mode == 'planning' and bool(self._mtc_heartbeat and (
+            self._mtc_heartbeat['job']['busy'] or (self._mtc_heartbeat.get('alignment') or {}).get('status') == 'capturing'))
 
     def _mtc_worker_ready(self):
         return self.mode == 'planning' and self.mtc_client is not None and self.mtc_client.service_is_ready()
@@ -497,8 +626,10 @@ class RosRuntime:
                 if 'node_id' in job:
                     valid_id(job['node_id'])
                 source, destination = job['source'], job['destination']
-                if source == 'held':
-                    valid_route = destination == 'utm_platen' and job['side'] in ('left', 'right')
+                if destination in CONTACT_TYPES:
+                    valid_route = source in FRAMES and job['side'] in ('left','right')
+                elif source == 'held':
+                    valid_route = job['side'] in ('left', 'right') and destination in ('utm_platen', 'printer_' + job['side'])
                 elif destination == MTC_HELD_HOME:
                     valid_route = source in MTC_HELD_SOURCES
                     if 'run_id' in job:
@@ -524,7 +655,7 @@ class RosRuntime:
         with self.lock:
             if self._mtc_heartbeat and stamp <= self._mtc_heartbeat['timestamp']:
                 return
-            self._mtc_heartbeat = {'timestamp': stamp, 'received': time.monotonic(), 'worker_busy': status['busy'], 'job': job,
+            self._mtc_heartbeat = {'timestamp': stamp, 'received': time.monotonic(), 'worker_busy': status['busy'], 'job': job, 'alignment': status.get('alignment'),
                                    'recovery_required': status.get('recovery_required') is True}
             tracking = status.get('specimen_tracking')
             if (isinstance(tracking, dict) and tracking.get('state') in ('busy','held','searching','disabled')
@@ -564,6 +695,13 @@ class RosRuntime:
             result = {'job_id': None, 'project_id': None, 'revision': None, 'operation': None,
                       'side': None, 'assigned_side': None, 'source': None, 'destination': None,
                       'phase': 'UNAVAILABLE', **job}
+            if self.mode == 'planning' and getattr(self,'_torques',None):
+                result['joint_torque'] = {
+                    s: {'stamp': stamp, 'torque_nm': values}
+                    for s,(stamp,values) in self._torques.items()
+                    if type(stamp) in (int,float) and 0 <= time.time()-stamp < .75
+                    and isinstance(values,list) and len(values)==6
+                    and all(type(v) in (int,float) and math.isfinite(v) for v in values)}
             if available and heartbeat.get('specimen_tracking'):
                 track = heartbeat['specimen_tracking'].copy()
                 if 'observed_at' in track and not 0<=time.time()-track['observed_at']<MTC_STATUS_MAX_AGE:
@@ -672,6 +810,21 @@ class RosRuntime:
             response = future.result()
             if response.success: self.recording.reconcile(json.loads(response.message), epoch)
         except Exception: pass
+    def _result_lost(self, req, now):
+        if req.get('finished') or not req.get('handle') or req.get('disconnected'):
+            return False
+        future = req.get('result_future')
+        if future is not None and future.done():
+            return False
+        if now - self.info_time <= 3:
+            return False
+        # The BT holds its status lock during final specimen cleanup (2 s
+        # discovery + 10 s service). A live action with recent BT progress
+        # still owns its terminal result. Never dispatch a replacement goal.
+        if not self.action.server_is_ready():
+            return True
+        return now - max(self.info_time, req.get('last_event', req['started'])) > 15
+
     def _poll(self):
         now = time.monotonic()
         with self.lock:
@@ -715,7 +868,7 @@ class RosRuntime:
                 self.trajectories_sent = now; self.pending_trajectories = self.trajectories_client.call_async(Trigger.Request()); self.pending_trajectories.add_done_callback(self._trajectories_done)
             overdue = [r for r in self.requests.values() if not r.get('finished') and not r.get('handle') and not r.get('expired') and now - r['started'] > 10]
             for r in overdue: r['expired'] = True; r['cancel'] = True
-            lost = [r for r in self.requests.values() if not r.get('finished') and r.get('handle') and not r.get('disconnected') and now - self.info_time > 3]
+            lost = [r for r in self.requests.values() if self._result_lost(r, now)]
             for r in lost: r['disconnected'] = True
         for r in lost: r['done']('UNKNOWN', 'Runtime connection lost before a terminal action result.')
         for r in overdue: r['done']('UNKNOWN', 'Goal acceptance timed out. A late accepted goal will be canceled.')
@@ -749,10 +902,26 @@ class RosRuntime:
     def _event(self, message):
         try:
             value = json.loads(message.data)
-            with self.lock: req = self.requests.get(value.get('run_id'))
+            with self.lock:
+                req = self.requests.get(value.get('run_id'))
+                if req:
+                    req['last_event'] = time.monotonic()
             if req: req['event'](value)
         except (ValueError, TypeError): pass
     def start(self, run_id, task_id, xml, event, done, accepted):
+        # Give the read-only contact worker the resolved parameters before
+        # the observation move. The BT remains the only execution authority.
+        try:
+            from xml.etree import ElementTree
+            from .mtc_spec import decode_spec
+            for transfer in ElementTree.fromstring(xml).iter('MtcTransfer'):
+                if transfer.get('operation') == 'run' and transfer.get('mtc_spec'):
+                    task = decode_spec(transfer.get('mtc_spec'), physical=True).get('during_grasp')
+                    if isinstance(task, dict):
+                        self.contact_hint.publish(String(data=json.dumps(task['params'])))
+                        break
+        except Exception as exc:
+            self.node.get_logger().warning(f'Contact preparation unavailable: {exc}')
         req = {'event': event, 'done': done, 'accepted': accepted, 'cancel': False, 'handle': None, 'started': time.monotonic()}
         with self.lock: self.requests[run_id] = req
         goal = ExecuteTree.Goal(); goal.target_tree = task_id; goal.payload = json.dumps({'run_id': run_id, 'xml': xml})
@@ -769,7 +938,9 @@ class RosRuntime:
                 return
             with self.lock: req['handle'] = handle
             req['accepted'](True, '')
-            handle.get_result_async().add_done_callback(lambda f: self._result(run_id, f))
+            result = handle.get_result_async()
+            with self.lock: req['result_future'] = result
+            result.add_done_callback(lambda f: self._result(run_id, f))
             if req['cancel']: self.cancel(run_id)
         except Exception as exc: req['done']('UNKNOWN', 'Goal acceptance error: ' + str(exc))
     def _result(self, run_id, future):

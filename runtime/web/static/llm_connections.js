@@ -110,7 +110,8 @@
       ...item, served_model:item.model, model:`endpoint:${item.id}`, managed:Boolean(item.management_id),
     }));
     window.AX4LABModelCards.render(localRows, models.models || [],
-      settings.profiles.vllm, {busy:pending || settings.busy, managedEnabled:Boolean(models.ok && models.enabled)});
+      settings.profiles.vllm, {busy:pending || settings.busy, managedEnabled:Boolean(models.ok && models.enabled),
+        pendingAction:models.pending_action});
     renderKey();
     el("connection-save").disabled = pending || settings.busy;
     el("connection-test").disabled = pending || settings.busy;
@@ -127,10 +128,13 @@
     }
   }
 
+  let refreshSequence = 0;
   async function refresh() {
+    const sequence = ++refreshSequence;
     const [configuration, status] = await Promise.all([
       request("/api/runtime/llm-connections"), request("/api/runtime/models"),
     ]);
+    if (sequence !== refreshSequence) return;
     settings = configuration; models = status;
     schemaCompatible = supportsEndpointSettings(configuration);
     setEditorPending(pending);
@@ -237,9 +241,18 @@
     if (!button || button.disabled) return;
     action("Updating model serving state…", async () => {
       const operation = button.dataset.modelAction;
-      const data = await request(`/api/runtime/models/${operation}`, "POST", {endpoint_id: button.dataset.endpointId});
-      if (!data.ok) throw new Error(data.message || "Model action failed.");
-      await refresh(); notice(data.message);
+      window.AX4LABModelCards.setPending?.(button.dataset.endpointId, operation);
+      try {
+        const data = await request(`/api/runtime/models/${operation}`, "POST", {endpoint_id: button.dataset.endpointId});
+        if (!data.ok) throw new Error(data.message || "Model action failed.");
+        await refresh(); notice(data.message);
+      } catch (error) {
+        window.AX4LABModelCards.setError?.(button.dataset.endpointId, error.message);
+        await refresh().catch(() => {});
+        throw error;
+      } finally {
+        window.AX4LABModelCards.setPending?.(null);
+      }
     });
   });
 
@@ -340,7 +353,7 @@
     }));
   }
   async function poll() {
-    if (!document.hidden && !pending && view() === "current") {
+    if (!document.hidden && (!pending || window.AX4LABModelCards.pending) && view() === "current") {
       try { await refresh(); } catch (error) { notice(error.message, true); }
     }
     window.setTimeout(poll, 5000);

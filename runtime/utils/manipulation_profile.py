@@ -64,6 +64,7 @@ DEFAULT_MANIPULATION_AGENT_PROFILE: dict[str, Any] = {
     "rollout_temporal_ensemble": True,
     "rollout_temporal_ensemble_coeff": 0.01,
     "rollout_inference_type": "",
+    "rollout_remote_endpoint_id": "",
     "rollout_rtc_execution_horizon": 10,
     "rollout_rtc_max_guidance_weight": 10.0,
     "rollout_action_queue_size_to_get_new_actions": 60,
@@ -90,6 +91,7 @@ _STRING_LIMITS = {
     "task_instruction": 2000,
     "policy_backend": 80,
     "rollout_inference_type": 40,
+    "rollout_remote_endpoint_id": 80,
 }
 
 _TASK_PROFILE_KEYS = {
@@ -115,6 +117,7 @@ _TASK_PROFILE_KEYS = {
     "rollout_temporal_ensemble",
     "rollout_temporal_ensemble_coeff",
     "rollout_inference_type",
+    "rollout_remote_endpoint_id",
     "rollout_rtc_execution_horizon",
     "rollout_rtc_max_guidance_weight",
     "rollout_action_queue_size_to_get_new_actions",
@@ -236,7 +239,7 @@ def _normalize_task_profile(task_id: str, raw: dict[str, Any] | None) -> dict[st
         profile["policy_backend"] = DEFAULT_MANIPULATION_AGENT_PROFILE["policy_backend"]
     if profile["manipulation_strategy"] not in {"pi05_lerobot_policy", "lerobot_policy", "fixed_kinematic"}:
         profile["manipulation_strategy"] = DEFAULT_MANIPULATION_AGENT_PROFILE["manipulation_strategy"]
-    if profile["rollout_inference_type"] not in {"", "sync", "rtc"}:
+    if profile["rollout_inference_type"] not in {"", "sync", "rtc", "remote"}:
         profile["rollout_inference_type"] = DEFAULT_MANIPULATION_AGENT_PROFILE["rollout_inference_type"]
 
     profile["rollout_max_relative_target"] = _clean_int(profile.get("rollout_max_relative_target"), 5, min_value=1, max_value=180)
@@ -322,7 +325,7 @@ def normalize_manipulation_agent_profile(raw: dict[str, Any] | None) -> dict[str
         profile["policy_type"] = DEFAULT_MANIPULATION_AGENT_PROFILE["policy_type"]
     if profile["policy_backend"] not in {"lerobot_cli", "openpi_server", "fixed_kinematic", "act_policy"}:
         profile["policy_backend"] = DEFAULT_MANIPULATION_AGENT_PROFILE["policy_backend"]
-    if profile["rollout_inference_type"] not in {"", "sync", "rtc"}:
+    if profile["rollout_inference_type"] not in {"", "sync", "rtc", "remote"}:
         profile["rollout_inference_type"] = DEFAULT_MANIPULATION_AGENT_PROFILE["rollout_inference_type"]
     if profile["observation_pipeline_id"] not in {"legacy_lerobot", "rgbd_sidecar", "raw_depth_adapter"}:
         profile["observation_pipeline_id"] = DEFAULT_MANIPULATION_AGENT_PROFILE["observation_pipeline_id"]

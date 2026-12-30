@@ -1,10 +1,11 @@
 import brandArtwork from './assets/ax4lab-logo-transparent.png';
+import {LiveInstruction} from './components/VlaFields';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {AlertCircle,CheckCircle2,X,Pencil,WifiOff,Wifi,Download,Copy,Archive,RotateCcw} from 'lucide-react';
+import {AlertCircle,CheckCircle2,X,Pencil,WifiOff,Wifi,Download,Copy,Archive,RotateCcw,Eraser} from 'lucide-react';
 import useConsole from './useConsole';
 import useTransferGraph from './useTransferGraph';
 import {authoredMtcGraph} from './mtcGraph';
-import {transferGraph,transferDefaultPath,transferAddProblem,transferCanConnect,transferDetail,editTransfer} from './transferEditor';
+import {transferGraph,transferDefaultPath,transferAddProblem,transferCanConnect,transferDetail} from './transferEditor';
 import {capacity,createNode,findNode,flatten,LABELS,runDisplayState,STATUS,uid} from './model';
 import {MTC_TASK_DEFAULT,MTC_TASK_VISION_BACKENDS,MTC_TASK_VISION_REQUIREMENTS,mtcTaskScope,editMtcTask} from './mtcTask';
 import {LocaleProvider,LocaleSwitch,useLocale} from './i18n';
@@ -14,9 +15,15 @@ import ServiceStatus from './components/ServiceStatus';
 import Toolbar from './components/Toolbar';
 import Library from './components/Library';
 import TreeCanvas from './components/TreeCanvas';
+import TaskFlowCanvas from './components/TaskFlowCanvas';
+import {hasSubgraphs,insertRow,stageEdit} from './taskNodes';
+import {CanvasMode} from './components/CanvasControls';
+import AddTaskRow from './components/AddTaskRow';
 import Inspector from './components/Inspector';
 import MtcTaskCanvas from './components/MtcTaskCanvas';
 import MtcTaskInspector from './components/MtcTaskInspector';
+import PhysicalSkills from './components/PhysicalSkills';
+import './components/physicalSkills.css';
 import ExecutionDock from './components/ExecutionDock';
 import ExecutionTargets from './components/ExecutionTargets';
 import Modal from './components/Modal';
@@ -36,12 +43,14 @@ export default function App() {return <LocaleProvider><SelectionClipboard><Conso
 function ConsoleApp() {
  const {t,message,displayLabel}=useLocale();const c=useConsole();const [modal,setModal]=useState(null);const [name,setName]=useState('');const [format,setFormat]=useState('json');const [content,setContent]=useState('');const [mobilePanel,setMobilePanel]=useState('canvas');const [historyRun,setHistoryRun]=useState(null);
  const [mtcPreset,setMtcPreset]=useState('blank');
+ const [folder,setFolder]=useState('');
  const [mtcStage,setMtcStage]=useState(null);
  const [mtcEditor,setMtcEditor]=useState(null);
  const [openMtcNode,setOpenMtcNode]=useState(null);
  const [graphSelection,setGraphSelection]=useState(null);
  const [nativeLocation,setNativeLocation]=useState(null);
  const [layoutEpoch,setLayoutEpoch]=useState(0);
+ const [simple,setSimple]=useState(false);
  const close=()=>{if(!c.busy)setModal(null);};
  const [dockTab,setDockTab]=useState("events");
  const [page,setPage]=useState(()=>window.location.hash);
@@ -81,6 +90,7 @@ function ConsoleApp() {
  const names={new:'새 작업',newMtc:'새 MTC 작업',duplicate:'작업 복제',rename:'작업 이름 변경'};
  const openNaming=type=>{
   c.clearNotice();
+  setFolder(c.projectId||'');
   setName(type==='duplicate'?t('{name} 복사본',{name:displayLabel(c.task.name)}):type==='rename'?displayLabel(c.task.name):t(names[type]));
   if(type==='newMtc')setMtcPreset('blank');
   setModal({type});
@@ -89,7 +99,9 @@ function ConsoleApp() {
  const validationCurrent=c.validation?.serial===c.serial;
  const errors=validationCurrent?c.validation.errors:noErrors;
  const {planOnly,nativePlanOnly,transferPlanOnly,mtcTaskProblem}=c;
- const pickArm=c.tasks.find(row=>row.id===c.task.id&&row.revision===c.revision)?.pick_arm;
+ const savedTask=c.tasks.find(row=>row.id===c.task.id&&row.revision===c.revision);
+ const pickArm=savedTask?.pick_arm;
+ const autoReset=!c.dirty&&!planOnly&&!c.archived&&(savedTask?.resets_specimen||pickArm);
  const emptySide=(!c.activeRun&&!c.dirty&&!planOnly&&c.backend.environment!=='isaac_sim')
   ?c.backend.attachment?.split('_')[0]:null;
  const planning=planOnly&&(c.backend.mode==='planning'||c.backend.mode==='simulation'&&nativePlanOnly&&!transferPlanOnly);
@@ -117,11 +129,24 @@ function ConsoleApp() {
  const recoveryTitle=c.recovering?'복구 중…':recoveryAllowed?'복구 필요':'실행 준비 필요';
  const pathType=node=>['MtcTask','MtcTransfer'].includes(node?.type);
  const nativeRoot=pathType(c.task.root)?c.task.root:null;
- const nativeNode=openMtcNode?.taskId===c.task.id
+ const nativeNode=simple?null:openMtcNode?.taskId===c.task.id
   ?(pathType(c.selectedNode)&&openMtcNode.nodeId===c.selected?c.selectedNode:null)
   :nativeRoot;
+ const focused=nativeNode&&openMtcNode?.taskId===c.task.id&&openMtcNode.focus;
+ const expanded=!simple&&!focused&&(hasSubgraphs(c.task)||!!nativeRoot&&!nativeNode);
  const transferNode=nativeNode?.type==='MtcTransfer'?nativeNode:null;
- const transferReport=useTransferGraph({transfer:transferNode,taskId:c.task.id,revision:c.revision,dirty:c.dirty,run:c.activeRun,selectedRun:historyRun});
+ const includeDefinition=expanded&&flatten(c.task.root).some(({node})=>node.type==='MtcTransfer'&&!node.params.mtc);
+ const viewedRun=historyRun?(c.activeRun?.id===historyRun.id?c.activeRun:c.runs.find(run=>run.id===historyRun.id)||historyRun):c.activeRun||c.lastRun;
+ const matchingRun=viewedRun?.task_id===c.task.id&&viewedRun.revision===c.revision&&!c.dirty?viewedRun:null;
+ // Follow the executing owner even when the inspector is closed or editing a different path.
+ const liveTransfer=useMemo(()=>matchingRun?.status==='RUNNING'&&matchingRun.id===c.activeRun?.id
+  ?flatten(c.task.root).find(({node})=>node.type==='MtcTransfer'&&matchingRun.node_states?.[node.id]==='RUNNING')?.node:null,
+  [matchingRun,c.activeRun?.id,c.task.root]);
+ const transferReport=useTransferGraph({includeDefinition,liveTransfer,transfer:transferNode,taskId:c.task.id,revision:c.revision,dirty:c.dirty,run:c.activeRun,selectedRun:historyRun});
+ const progress=transferReport.progress;
+ const liveLabel=progress?.stages.length
+  ?progress.stages.map(stage=>stage.position+'/'+stage.total+' · '+displayLabel(stage.name)).join(' / ')
+  :progress?.phase.replaceAll('_',' ');
  const transferSpec=transferNode?(transferNode.params.mtc??transferReport.defaultMtc):null;
  const nativeSpec=useMemo(()=>transferNode?transferGraph(transferSpec):nativeNode?(nativeNode.params.mtc_task??MTC_TASK_DEFAULT):null,[transferSpec,transferNode,nativeNode]);
  const nativeKey=nativeNode?`${c.task.id}:${nativeNode.id}`:null;
@@ -137,8 +162,7 @@ function ConsoleApp() {
    ?(nativeScope?.graph.edges.some(edge=>edge.from===storedSelection.from&&edge.to===storedSelection.to)?storedSelection:null):null;
  const selectNative=value=>setGraphSelection({key:graphKey,value});
  const editNative=change=>{
-  if(!transferNode)return c.edit({type:'editMtcTask',id:nativeNode.id,change:{...change,path:nativePath}});
-  try {return c.edit({type:'setMtc',id:transferNode.id,spec:editTransfer(transferSpec,nativePath,change,t)});}
+  try {return c.edit(stageEdit({owner:nativeNode,path:nativePath,transfer:transferSpec},change,t));}
   catch(error){c.notify({kind:'error',message:error.message});return false;}
  };
  const selectTransfer=(id,updatedSpec)=>{
@@ -149,7 +173,7 @@ function ConsoleApp() {
   setGraphSelection({key:`${nativeKey}:${path.join('/')}`,value:branch?.id!==id&&id?{kind:'stage',id}:null});
  };
  const selectedTransferId=nativeSelection?.kind==='stage'?nativeSelection.id:nativeScope?.owner?.id;
- const transferInspector=transferNode?{transferId:transferNode.id,defaultMtc:transferReport.defaultMtc,selectedId:selectedTransferId,select:selectTransfer,compact:true,
+ const transferInspector=transferNode?{inline:expanded,onShowOwner:()=>showMtcNode(null),transferId:transferNode.id,defaultMtc:transferReport.defaultMtc,selectedId:selectedTransferId,select:selectTransfer,compact:true,
   graph:nativeScope.graph,onGraphEdit:editNative,inside:!!nativePath.length,onOpenChildren:openNativeChildren}:null;
  const transferStages=useMemo(()=>authoredMtcGraph(transferSpec,null,transferReport.solution)?.stages,[transferSpec,transferReport.solution]);
  const transferDescription=useCallback(stage=>transferDetail(transferSpec,stage,t),[transferSpec,t]);
@@ -161,11 +185,30 @@ function ConsoleApp() {
   problem:!transferSpec?(transferReport.graphUnavailable?'MTC 이송 그래프를 불러올 수 없습니다.':'이송 정의를 불러오는 중입니다.'):!transferSpec.branches.length?'저장하려면 브랜치를 하나 이상 추가하세요.':transferSpec.branches.some(b=>!b.stages.length)?'저장하려면 각 브랜치에 단계를 하나 이상 추가하세요.':'',
   caption:transferReport.solution?'최근 MTC 계획':transferReport.stale?'최근 계획은 현재 작업과 일치하지 않습니다.':transferReport.statusUnavailable?'MTC 계획 상태를 확인할 수 없습니다.':'MTC 단계 구성',
   canConnect:transferCanConnect,describe:transferDescription,reports:transferStages,
-  phase:transferReport.phase}:null,[transferNode,transferSpec,transferReport.solution,transferReport.graphUnavailable,transferReport.stale,transferReport.statusUnavailable,transferReport.phase,transferStages,transferDescription,displayLabel]);
+  running:progress?.ownerId===transferNode.id?progress.stages:null}:null,[transferNode,transferSpec,transferReport.solution,transferReport.graphUnavailable,transferReport.stale,transferReport.statusUnavailable,progress,transferStages,transferDescription,displayLabel]);
 
- const showMtcNode=id=>{setOpenMtcNode({taskId:c.task.id,nodeId:id});setMobilePanel('canvas');};
- const viewedRun=historyRun?(c.activeRun?.id===historyRun.id?c.activeRun:c.runs.find(run=>run.id===historyRun.id)||historyRun):c.activeRun||c.lastRun;
- const matchingRun=viewedRun?.task_id===c.task.id&&viewedRun.revision===c.revision&&!c.dirty?viewedRun:null;
+ const showMtcNode=(id,focus=false)=>{if(id)setSimple(false);setOpenMtcNode({taskId:c.task.id,nodeId:id,focus});setMobilePanel('canvas');};
+ const openRow=useCallback(anchorId=>{c.notify(null);setModal({type:'addRow',anchorId});},[c.notify]);
+ const addRow=(anchor,row,where)=>{
+  if(!c.edit(insertRow(c.task,anchor,row,where)))return;
+  c.select(row.id);
+  setGraphSelection(null);
+  setOpenMtcNode({taskId:c.task.id,nodeId:pathType(row)?row.id:null});
+  setMobilePanel('canvas');
+  close();
+ };
+ const selectItem=(item,edge)=>{
+  const {owner,node,scope}=item;
+  c.select(owner.id);
+  showMtcNode(scope?owner.id:null);
+  if(scope){
+   const key=c.task.id+':'+owner.id;
+   setNativeLocation({key,path:scope.path});
+   const value=edge&&!scope.transfer?{kind:'edge',from:edge.source.split('/').at(-1),to:node.id}:{kind:'stage',id:node.id};
+   setGraphSelection({key:key+':'+scope.path.join('/'),value});
+  }
+  setMobilePanel('inspector');
+ };
  useEffect(()=>{
   const handle=event=>{if(!(event.ctrlKey||event.metaKey)||modal||managementPage||event.target.closest?.('[role="dialog"]'))return;
    if(event.key.toLowerCase()==='s'){event.preventDefault();if(!c.busy&&!c.archived)c.save();return;}
@@ -191,6 +234,15 @@ function ConsoleApp() {
  };
  const addStage=stageType=>{
   const id=uid('stage');
+  if(!nativeNode&&(expanded||simple)&&c.selectedNode?.type==='MtcTask'){
+   const owner=c.selectedNode.id,key=c.task.id+':'+owner;
+   if(c.edit({type:'editMtcTask',id:owner,change:{type:'add',id,stageType,path:[]}})){
+    showMtcNode(owner);
+    setNativeLocation({key,path:[]});
+    setGraphSelection({key:key+':',value:{kind:'stage',id}});
+   }
+   return;
+  }
   if(!nativeNode){
    const node=createNode('MtcTask',undefined,t(LABELS.MtcTask));
    node.params.mtc_task=editMtcTask(node.params.mtc_task,{type:'add',id,stageType});
@@ -230,34 +282,64 @@ function ConsoleApp() {
   {c.reconnectError&&<div className="notice error" role="alert"><AlertCircle size={17}/><span>{message(c.reconnectError)}</span></div>}
   {page==='#grasp-models'?<GraspModels target={c.target} activeRun={c.activeRun}/>:page==='#grasp-stls'?<GraspStls activeRun={c.activeRun} task={linkedView?null:c.task}/>:['#vision','#grasp-cameras'].includes(page)?<GraspCameras target={c.target} activeRun={c.activeRun}/>:<>
   <Toolbar pickArm={pickArm} targets={c.targets} busy={c.busy} archived={c.archived} dirty={c.dirty} taskId={c.task.id} planOnly={planOnly} nativePlanOnly={nativePlanOnly} transferPlanOnly={transferPlanOnly} mtcTaskProblem={mtcTaskProblem} revision={c.revision} backend={c.backend} activeRun={c.activeRun} validated={c.validated} canUndo={!!c.history.past.length} canRedo={!!c.history.future.length}
-   onNew={()=>guarded(()=>openNaming('new'))} onNewMtc={()=>guarded(()=>openNaming('newMtc'))} onSave={c.save} onImport={()=>guarded(()=>{c.clearNotice();setContent('');setModal({type:'import'});})} onExport={()=>setModal({type:'export'})} onValidate={c.validate} onRun={(target,emptyPick)=>{setHistoryRun(null);c.run(target,emptyPick);}} onPause={c.pause} onResume={c.resume} onCancel={c.cancel} onUndo={c.undo} onRedo={c.redo} onLayout={()=>transferNode?setLayoutEpoch(x=>x+1):nativeNode?editNative({type:'arrange'}):c.edit({type:'layout'})}/>
+   onNew={()=>guarded(()=>openNaming('new'))} onNewMtc={()=>guarded(()=>openNaming('newMtc'))} onSave={c.save} onImport={()=>guarded(()=>{c.clearNotice();setContent('');setModal({type:'import'});})} onExport={()=>setModal({type:'export'})} onValidate={c.validate} onRun={(target,emptyPick)=>{setHistoryRun(null);c.run(target,emptyPick);}} onPause={c.pause} onResume={c.resume} onCancel={c.cancel} onUndo={c.undo} onRedo={c.redo} onLayout={()=>expanded||transferNode?setLayoutEpoch(x=>x+1):nativeNode?editNative({type:'arrange'}):c.edit({type:'layout'})}/>
   {c.remoteRevision&&!c.notice?.conflict&&<div className="notice" role="status"><span>{t('서버에 새 리비전 r{remote}가 있습니다. 현재 화면은 r{local}입니다.',{remote:c.remoteRevision,local:c.revision})}</span><button disabled={c.busy} onClick={()=>guarded(()=>c.load(c.task.id,{force:true}))}>{t('서버 버전 열기')}</button></div>}
   {c.notice&&<div className={`notice ${c.notice.kind}`} role={c.notice.kind==='error'?'alert':'status'}>{c.notice.kind==='error'?<AlertCircle size={17}/>:<CheckCircle2 size={17}/>}<span>{message(c.notice.message)}</span>{c.notice.conflict&&<><button onClick={()=>guarded(()=>c.load(c.task.id,{force:true}))}>{t('서버 버전 열기')}</button><button onClick={()=>openNaming('duplicate')}>{t('복사본 만들기')}</button></>}<button onClick={c.clearNotice} aria-label={t('알림 닫기')}><X size={16}/></button></div>}
   {c.archived&&<div className="archive-notice" role="status"><Archive size={15}/><span>{t('보관된 작업은 읽기 전용입니다. 편집하거나 실행하려면 복원하세요.')}</span></div>}
   {missingPoses.length>0&&<div className="notice" role="status"><AlertCircle size={16}/><span>{t('저장 자세 없음: {poses}',{poses:missingPoses.join(', ')})}</span></div>}
   <nav className="mobile-panels" aria-label={t('편집 패널')}>{[['library',nativeNode?'작업 · 단계 · 노드':'작업 · 노드'],['canvas',nativeNode?'MTC 그래프':'트리'],['inspector','속성']].map(([key,label])=><button key={key} className={mobilePanel===key?'active':''} onClick={()=>setMobilePanel(key)}>{t(label)}</button>)}</nav>
+  {c.activeRun?.vla&&c.activeRun.status==='RUNNING'&&
+   <LiveInstruction key={c.activeRun.vla.play_id} run={c.activeRun}/>}
+  <CanvasMode.Provider value={{simple,change:value=>{setSimple(value);setMobilePanel('canvas');}}}>
   <EditorPanels panel={mobilePanel}>
-   <Library tasksAvailable={c.tasksAvailable} tasks={c.tasks} task={c.task} revision={c.revision} dirty={c.dirty} archived={c.archived} catalog={c.catalog} busy={c.busy} onLoad={id=>{if(id!==c.task.id)guarded(async()=>{const loaded=await c.load(id);setHistoryRun(null);if(loaded){setOpenMtcNode(null);if(loaded.task.root?.type==='MtcTask')setMobilePanel('canvas');}});}} onDuplicate={()=>openNaming('duplicate')} onArchive={()=>guarded(()=>{c.clearNotice();setModal({type:'archive'});})} onRestore={c.restore} onDelete={()=>{c.clearNotice();setModal({type:'delete'});}} onAdd={add} nativeMtc={nativeSpec} nativePath={nativePath} variantProblem={transferNode?variant=>transferAddProblem(transferSpec,nativePath,variant):undefined} onAddStage={addStage}/>
-   {nativeNode?<>
+   <Library onAddRow={()=>openRow(c.selected)} projects={c.projects} projectId={c.projectId} onEditProjects={c.editProjects}
+            tasksAvailable={c.tasksAvailable} tasks={c.tasks} task={c.task} revision={c.revision} dirty={c.dirty} archived={c.archived} catalog={c.catalog} busy={c.busy} onLoad={id=>{if(id!==c.task.id)guarded(async()=>{const loaded=await c.load(id);setHistoryRun(null);if(loaded){setOpenMtcNode(null);if(loaded.task.root?.type==='MtcTask')setMobilePanel('canvas');}});}} onDuplicate={()=>openNaming('duplicate')} onArchive={()=>guarded(()=>{c.clearNotice();setModal({type:'archive'});})} onRestore={c.restore} onDelete={()=>{c.clearNotice();setModal({type:'delete'});}} onAdd={add} inlineTransfer={expanded?transferSpec:null} nativeMtc={nativeSpec} nativePath={nativePath} variantProblem={transferNode?variant=>transferAddProblem(transferSpec,nativePath,variant):undefined} onAddStage={addStage}/>
+   {expanded?<TaskFlowCanvas key={c.task.id} progress={progress} liveLabel={liveLabel} trajectories={c.trajectories.trajectories} onAddRow={openRow} task={c.task} tasks={c.tasks} run={matchingRun} errors={errors} selected={c.selected}
+    native={nativeNode?{id:nativeNode.id,label:nativeNode.label,selection:nativeSelection,path:nativePath,crumbs:nativeScope.breadcrumbs,navigate:navigateNative,
+     status:Object.fromEntries((transferStages??[]).filter(s=>s.solved).map(s=>[s.id,'PLANNED']))}:null}
+    defaultMtc={transferReport.defaultMtc} onItem={selectItem} onEdit={c.edit} onError={message=>c.notify({kind:'error',message})}
+    onFocus={()=>showMtcNode(nativeNode.id,true)} onBack={()=>showMtcNode(null)} arrange={layoutEpoch} blocked={c.busy||c.archived}/>
+    :nativeNode?
     <MtcTaskCanvas key={`${graphKey}:canvas:${layoutEpoch}`} adapter={transferAdapter} spec={nativeScope.graph} rootSpec={nativeSpec} path={nativePath} owner={nativeScope.owner??(transferNode?{type:transferSpec?.strategy==='alternatives'?'Alternatives':'Fallbacks'}:null)} breadcrumbs={nativeScope.breadcrumbs} onNavigate={navigateNative} onOpenChildren={openNativeChildren} operation={nativeNode.params.operation??'plan'} selection={nativeSelection} onSelect={selectNative} onEdit={editNative} onRevealInspector={()=>setMobilePanel('inspector')} onBack={()=>showMtcNode(null)} busy={c.busy||c.archived}/>
-    {transferNode?<Inspector key={`${graphKey}:inspector`} task={c.task} node={transferNode} mtcEditor={transferInspector} mtcStage={transferReport.solution?.stages?.find(s=>s.id===selectedTransferId)} catalog={c.catalog} states={c.states} trajectories={c.trajectories} errors={errors} onEdit={c.edit} onSelect={c.select} busy={c.busy||c.archived}/>:<MtcTaskInspector key={`${graphKey}:inspector`} task={c.task} node={nativeNode} spec={nativeScope.graph} rootSpec={nativeSpec} owner={nativeScope.owner} onOpenChildren={openNativeChildren} selection={nativeSelection} onEdit={editNative} onEditTask={c.edit} errors={errors} busy={c.busy||c.archived}/>}
-   </>:<>
-    <TreeCanvas key={c.task.id} task={c.task} selected={c.selected} onSelect={c.select} onInspectStage={setMtcStage} onMtcEditor={setMtcEditor} onRevealMtcInspector={()=>setMobilePanel('inspector')} onEdit={c.edit} run={matchingRun} activeRun={c.activeRun} revision={c.revision} dirty={c.dirty} errors={errors} busy={c.busy||c.archived} trajectories={c.trajectories.trajectories} onOpenMtc={showMtcNode}/>
-    <Inspector task={c.task} node={c.selectedNode} mtcStage={mtcStage} mtcEditor={mtcEditor} catalog={c.catalog} states={c.states} trajectories={c.trajectories} errors={errors} onEdit={c.edit} onSelect={c.select} onOpenMtc={showMtcNode} busy={c.busy||c.archived}/>
-   </>}
+    :
+    <TreeCanvas key={c.task.id} progress={progress} liveLabel={liveLabel} tasks={c.tasks} task={c.task} selected={c.selected} onAddRow={openRow}
+     onSelect={simple?id=>{c.select(id);showMtcNode(null);setMobilePanel('inspector');}:c.select} onInspectStage={setMtcStage} onMtcEditor={setMtcEditor} onRevealMtcInspector={()=>setMobilePanel('inspector')} onEdit={c.edit} run={matchingRun} activeRun={c.activeRun} revision={c.revision} dirty={c.dirty} errors={errors} busy={c.busy||c.archived} trajectories={c.trajectories.trajectories} onOpenMtc={showMtcNode}/>
+   }
+   {nativeNode?
+transferNode?<Inspector key={`${graphKey}:inspector`} tasks={c.tasks} task={c.task} node={transferNode} mtcEditor={transferInspector} mtcStage={transferReport.solution?.stages?.find(s=>s.id===selectedTransferId)} catalog={c.catalog} states={c.states} trajectories={c.trajectories} errors={errors} onEdit={c.edit} onSelect={c.select} busy={c.busy||c.archived}/>:<MtcTaskInspector key={`${graphKey}:inspector`} task={c.task} node={nativeNode} spec={nativeScope.graph} rootSpec={nativeSpec} owner={nativeScope.owner} onOpenChildren={openNativeChildren} selection={nativeSelection} onEdit={editNative} onEditTask={c.edit} errors={errors} busy={c.busy||c.archived}/>
+    :
+    <Inspector tasks={c.tasks} task={c.task} node={c.selectedNode} mtcStage={mtcStage} mtcEditor={mtcEditor} catalog={c.catalog} states={c.states} trajectories={c.trajectories} errors={errors} onEdit={c.edit} onSelect={c.select} onOpenMtc={showMtcNode} busy={c.busy||c.archived}/>
+   }
   </EditorPanels>
-  <div className="execution-context"><span className={`mode-dot ${c.backend.mode==='planning'&&c.backend.environment!=='isaac_sim'&&!planOnly?'physical':''}`}/><span>{t(planning?'MTC 경로 계획 · 로봇 이동 없음':c.backend.environment==='isaac_sim'?'Isaac Sim · MTC 계획 및 물리 실행':c.backend.mode==='planning'?'실제 로봇 · MTC 계획 및 실행':c.backend.mode==='simulation'?'동작 모의 · 로봇 이동 없음':'실행기 연결을 기다리는 중')}</span>{emptySide&&[emptySide,'auto'].includes(pickArm)&&<span role="status">{t(emptySide==='left'?'왼손이 비어 있을 때만 실행':'오른손이 비어 있을 때만 실행')}</span>}{c.activeRun&&<span className="context-run">{t(STATUS[runDisplayState(c.activeRun)])} · {c.activeRun.id}</span>}<ServiceStatus backend={c.backend} target={c.target}/></div>
-  <ExecutionDock initialTab={dockTab} onTabChange={setDockTab} environment={c.backend.environment} localEvents={c.localEvents} run={viewedRun} runs={c.runs} validation={c.validation} validationCurrent={validationCurrent} onValidate={c.validate} onSelectNode={c.select} onInspectRun={async id=>setHistoryRun(await c.inspectRun(id))} busy={c.busy}/>
+  </CanvasMode.Provider>
+  <div className="execution-context"><span className={`mode-dot ${c.backend.mode==='planning'&&c.backend.environment!=='isaac_sim'&&!planOnly?'physical':''}`}/><span>{t(planning?'MTC 경로 계획 · 로봇 이동 없음':c.backend.environment==='isaac_sim'?'Isaac Sim · MTC 계획 및 물리 실행':c.backend.mode==='planning'?'실제 로봇 · MTC 계획 및 실행':c.backend.mode==='simulation'?'동작 모의 · 로봇 이동 없음':'실행기 연결을 기다리는 중')}</span>{emptySide&&[emptySide,'auto'].includes(pickArm)&&<span role="status">{t(emptySide==='left'?'왼손이 비어 있을 때만 실행':'오른손이 비어 있을 때만 실행')}</span>}{liveLabel&&<span className="live-phase" role="status" aria-live="polite" title={liveLabel}>{liveLabel}</span>}
+   {c.backend.mode==='planning'&&<>
+    {!c.activeRun&&autoReset&&<span className="reset-hint">{t('Auto reset on pickup')}</span>}
+    <button type="button" className="specimen-reset" onClick={c.resetSpecimen} disabled={c.busy||!!c.activeRun||!c.backend.connected}
+      title={t('Clear the task point cloud and collision object after retrieving the specimen. No robot motion.')}>
+     <Eraser size={14}/>{t('Reset specimen')}
+    </button>
+   </>}
+   {c.activeRun&&<span className="context-run">{t(STATUS[runDisplayState(c.activeRun)])} · {c.activeRun.id}</span>}<ServiceStatus backend={c.backend} target={c.target}/></div>
+  <ExecutionDock skills={<PhysicalSkills task={c.task} revision={c.revision} dirty={c.dirty} physical={c.target==='physical'&&c.backend.mode==='planning'&&!planOnly} active={!!c.activeRun}/>} initialTab={dockTab} onTabChange={setDockTab} environment={c.backend.environment} localEvents={c.localEvents} run={viewedRun} runs={c.runs} validation={c.validation} validationCurrent={validationCurrent} onValidate={c.validate} onSelectNode={c.select} onInspectRun={async id=>setHistoryRun(await c.inspectRun(id))} busy={c.busy}/>
   </>}
+  {modal?.type==='addRow'&&<AddTaskRow catalog={c.catalog} task={c.task} anchorId={modal.anchorId}
+   onClose={close} onAdd={addRow} busy={c.busy||c.archived} error={dialogError}/>}
   {modal?.type==='connector'&&<ConnectorModal onClose={close}/>}
   {Object.hasOwn(names,modal?.type)&&<Modal title={t(names[modal.type])} onClose={close}><form onSubmit={event=>{
    event.preventDefault();if(!name.trim()||c.busy)return;
    if(modal.type==='rename')c.edit({type:'meta',values:{name:name.trim()}});
-   else if(modal.type==='duplicate'){c.duplicate(name.trim());setHistoryRun(null);}
-   else {c.newTask(name.trim(),modal.type==='newMtc'?mtcPreset:undefined);setHistoryRun(null);setMobilePanel('canvas');}
+   else if(modal.type==='duplicate'){c.duplicate(name.trim(),folder);setHistoryRun(null);}
+   else {c.newTask(name.trim(),modal.type==='newMtc'?mtcPreset:undefined,folder);setHistoryRun(null);setMobilePanel('canvas');}
    close();
   }}>
    <label className="modal-field">{t('작업 이름')}<input value={name} onChange={e=>setName(e.target.value)} autoFocus required maxLength={160}/></label>
+   {modal.type!=='rename'&&c.projects?.folders.length>0&&<label className="modal-field">Project
+    <select value={folder} onChange={e=>setFolder(e.target.value)}>
+     <option value="">Unfiled</option>
+     {c.projects.folders.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+    </select>
+   </label>}
    {modal.type==='newMtc'&&<>
     <label className="modal-field">{t('작업 템플릿')}
      <select value={mtcPreset} onChange={event=>setMtcPreset(event.target.value)} aria-describedby="mtc-preset-hint">

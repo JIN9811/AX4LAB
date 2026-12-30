@@ -93,6 +93,22 @@ def recover(n):
     assert n.recovery.status()['phase'] == 'READY'
 
 
+def test_reset_only_restores_isolated_joint_without_home_or_torque_cycle(owner):
+    n=owner
+    assert n.isolated_reset_side()=='left'
+    before={side:[len(m.calls) for m in r.motors] for side,r in n.readers.items()}
+    recover(n)
+    heartbeat(n,'FINALIZING')
+    assert n.recovery_home_mode(NS(data=False),NS()).success
+    assert n.recovery_finish(None,NS()).success
+    assert not n.fault and not n.recovery_busy() and n.hold_requested and not n.recovery_home
+    assert n.isolated_reset_side() is None
+    for side,reader in n.readers.items():
+        for i,m in enumerate(reader.motors):
+            commands=[c[0] for c in m.calls[before[side][i]:] if c[0] in ('clear','enable','disable')]
+            assert commands==(['clear','enable'] if side=='left' and i==1 else [])
+
+
 def test_owner_success_homing_scope_and_finalizing_keep_recovered_hold(owner):
     n = owner
     recover(n)

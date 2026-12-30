@@ -61,6 +61,36 @@ class TaskLifecycleTests(unittest.TestCase):
         self.assertEqual(self.req('GET', '/api/tasks')[1]['tasks'][0]['archived_at'], None)
         self.assertEqual(path.read_bytes(), before)
 
+    def test_projects_share_the_task_catalog_without_editing_execution_files(self):
+        def edit(revision, action, **changes):
+            return self.req('POST', '/api/tasks/projects', dict(revision=revision, action=action, **changes))
+        def projects():
+            return self.req('GET', '/api/tasks?archived=all')[1]['projects']
+        path = self.store.tasks / 'demo.json'
+        original = path.read_bytes()
+        self.assertEqual(projects()['revision'], 0)
+        code, created = edit(0, 'create', name='  XYZ  ', task_ids=['demo'])
+        self.assertEqual(code, 200)
+        folder = created['folders'][0]['id']
+        self.assertEqual(created['folders'][0]['name'], 'XYZ')
+        self.assertEqual(created['assignments'], {'demo': folder})
+        self.assertEqual(edit(0, 'delete', project_id=folder)[0], 409)
+        self.assertEqual(edit(1, 'create', name='xyz')[0], 400)
+        self.assertEqual(edit(1, 'move', project_id=None, task_ids=['demo', 'missing'])[0], 404)
+        self.assertEqual(projects(), created)
+        self.assertEqual(edit(1, 'rename', project_id=folder, name='Compression')[0], 200)
+        self.assertEqual(edit(2, 'move', project_id=None, task_ids=['demo'])[1]['assignments'], {})
+        second = dict(task(), id='second')
+        self.assertEqual(self.req('PUT', '/api/tasks/second', dict(task=second, revision=None, project_id=folder))[0], 200)
+        self.assertEqual(projects()['assignments'], {'second': folder})
+        self.assertEqual(edit(4, 'move', project_id=folder, task_ids=['demo', 'second'])[0], 200)
+        self.assertEqual(self.req('POST', '/api/tasks/second/archive', {'revision': 1})[0], 200)
+        self.assertEqual(projects()['assignments'], {'demo': folder, 'second': folder})
+        self.assertEqual(self.req('DELETE', '/api/tasks/second?revision=2')[0], 200)
+        self.assertEqual(projects()['assignments'], {'demo': folder})
+        self.assertEqual(edit(6, 'delete', project_id=folder)[1], {'revision': 7, 'folders': [], 'assignments': {}})
+        self.assertEqual(path.read_bytes(), original)
+
     def test_archive_restore_roundtrip_filters_and_read_only_content(self):
         code, archived = self.req('POST', '/api/tasks/demo/archive', {'revision': 1})
         self.assertEqual(code, 200)

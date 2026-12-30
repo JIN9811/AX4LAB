@@ -79,8 +79,9 @@ class ScaleReader(Protocol):
         """Request a fresh reading with a host Unix timestamp and session sequence."""
 
 
-def plan_scale_pan(tcp_box, reference_world, dimensions, support, *, yaw=0., pre_height=.055):
-    """Center the fingertip TCP on the pan, retaining level placement height."""
+def plan_scale_pan(tcp_box, reference_world, dimensions, support, *, yaw=0., pre_height=.055,
+                   tcp_offset_xy=(0., 0.)):
+    """Place relative to the pan center, checking the actual settled footprint."""
     from rebot_vr_mock.point_place import placement_targets
 
     if support.surface != 'scale_pan':
@@ -92,7 +93,7 @@ def plan_scale_pan(tcp_box, reference_world, dimensions, support, *, yaw=0., pre
     # center. Translate the whole placement so approach/regrasp and attached
     # geometry stay coherent; retain the existing Z, rotation and pan footprint.
     for axis, center in enumerate((support.x, support.y)):
-        point[axis] += center - targets['final'][axis, 3]
+        point[axis] += center + tcp_offset_xy[axis] - targets['final'][axis, 3]
     targets = placement_targets(tcp_box, reference_world, dimensions, point, yaw, support=support,
                                 pre_height=pre_height, release_clearance=SCALE_RELEASE_CLEARANCE_M)
     regrasp = targets['final'].copy()

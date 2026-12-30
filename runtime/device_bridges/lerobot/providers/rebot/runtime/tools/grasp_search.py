@@ -47,7 +47,7 @@ from pick_planner_worker import PickPlannerWorker
 
 
 def platen_body(points, seeds, *, obstacles=None, accepted=None, obstacle_indices=None,
-                off_mask_contact=None):
+                off_mask_contact=None, optical_edges=None):
     """Return the dominant body mask and optionally collect unambiguous seed indices."""
     from scipy.spatial import cKDTree
     from scipy.sparse import coo_matrix
@@ -63,23 +63,30 @@ def platen_body(points, seeds, *, obstacles=None, accepted=None, obstacle_indice
     _, labels = connected_components(graph, directed=False)
     counts = np.bincount(labels)
     bodies = np.flatnonzero(counts >= 45)
-    if not len(bodies) or counts.max() < .9 * counts.sum():
+    if not len(bodies):
         raise ValueError('Expected a single connected specimen on the platen')
     selected = labels == counts.argmax()
     primary = cKDTree(points[selected]).query(seeds)[0]
     supported = primary <= .02
     unambiguous = supported.copy()
-    for body in bodies:
-        if body == counts.argmax():
-            continue
-        other = points[labels == body]
+    components = [np.flatnonzero(labels == body) for body in bodies if body != counts.argmax()]
+    edges = optical_edges(components) if optical_edges and components else set()
+    measured = counts.sum() - sum(len(components[i]) for i in edges)
+    if counts.max() < .9 * measured:
+        raise ValueError('Expected a single connected specimen on the platen')
+    for index, indices in enumerate(components):
+        other = points[indices]
         secondary = cKDTree(other).query(seeds)[0]
         nearby = secondary <= .02
         # A distinct contact on a second object still blocks the entire pick.
         # A seed spanning both neighbourhoods cannot justify a grasp on either.
         conflict = nearby & (secondary <= primary)
+        # Contacts near an optical edge remain ambiguous even after its
+        # depth fragments have been identified as a single reflection.
+        if index in edges:
+            unambiguous &= ~nearby
+            continue
         if conflict.any():
-            indices = np.flatnonzero(labels == body)
             if (off_mask_contact is None or not np.all(primary[conflict] > .003)
                     or not off_mask_contact(indices, conflict)):
                 raise ValueError('Multiple bodies have GraspNet contacts')
@@ -87,7 +94,7 @@ def platen_body(points, seeds, *, obstacles=None, accepted=None, obstacle_indice
         if obstacles is not None:
             obstacles.append(other)
             if obstacle_indices is not None:
-                obstacle_indices.append(np.flatnonzero(labels == body))
+                obstacle_indices.append(indices)
     if not supported.any():
         raise ValueError('GraspNet contact not supported by specimen')
     if not unambiguous.any():
@@ -163,7 +170,210 @@ def _platen_stereo_ramp(points, pixels, heights, color, plate, metal, ids, ring)
     return False
 
 
-def filter_platen_glare(node, points, valid, color, rgbd, indices, *, preserved=()):
+def _platen_edge_streak(body, y, x, valid, rgbd, heights, color, *, tall_edge=False):
+    """Recognize a stereo depth ramp from bare metal into a silhouette edge."""
+    # Rectified D405 disparities change along image rows. A small physical
+    # surface with its own depth edge, colour edge or plane must stay solid.
+    rows = np.unique(y)
+    min_rows, max_width, span, residual = (8, 5, .004, .0007) if tall_edge else (6, 6, .005, .001)
+    if len(rows) < min_rows or len(body) > max_width * len(rows) or np.ptp(body[:, 2]) < span:
+        return False
+    delta = body - body.mean(axis=0)
+    normal = np.linalg.svd(delta, full_matrices=False)[2][-1]
+    if np.percentile(np.abs(delta @ normal), 90) < residual:
+        return False
+    for direction in (-1, 1):
+        count = 0
+        for row in rows:
+            cols = x[y == row]
+            first, last = sorted((cols.min(), cols.max()), reverse=direction < 0)
+            if len(cols) != abs(int(last)-int(first))+1 or len(cols) > 6:
+                continue
+            before = first - direction * np.arange(1, 12 if tall_edge else 10)
+            after = last + direction * np.arange(1, 14 if tall_edge else 13)
+            if min(before.min(), after.min()) < 0 or max(before.max(), after.max()) >= valid.shape[1]:
+                continue
+            # Require a depth break between the end of the ramp and the
+            # measured specimen on this same scanline.
+            targets = np.flatnonzero(rgbd[row, after])
+            if not len(targets) or not targets[0]:
+                continue
+            if tall_edge and not heights[row,after[targets[0]]] >= .029:
+                continue
+            gap = after[:targets[0]]
+            if valid[row, gap].all() and np.max(np.diff(heights[row, np.r_[last, gap]])) < .004:
+                continue
+            floor = np.flatnonzero(np.abs(heights[row, before]) <= .003)
+            if not len(floor):
+                continue
+            strip = np.r_[before[:floor[0]+1][::-1], first]
+            if not valid[row, strip].all() or rgbd[row, strip].any():
+                continue
+            step = np.diff(heights[row, strip])
+            colors = color[row, np.r_[strip[:-1], cols]].astype(float)
+            if step.min() < (-.0006 if tall_edge else -.0005):
+                continue
+            if floor[0] == 0 or step.max() > (.004 if tall_edge else .003):
+                # A saturated plate can rise by a disparity step in a single
+                # pixel. Require bare metal behind it and a second, taller,
+                # contrasting target beyond a partially missing disparity ramp.
+                if not tall_edge or step.max() > .0045 or colors.min() < 195:
+                    continue
+                base = before[floor[0]:floor[0]+3]
+                if (len(base) < 3 or not np.all(np.abs(heights[row,base]) <= .003)
+                        or valid[row,gap].all() or not (valid[row,gap]).any()):
+                    continue
+                tip = after[targets[0]]
+                ramp = heights[row, np.r_[strip, gap, tip]]
+                ramp = ramp[np.isfinite(ramp)]
+                if (np.diff(ramp).min() < -.0006 or np.count_nonzero(np.diff(ramp) >= .002) < 4
+                        or np.linalg.norm(colors.mean(0)-color[row,tip]) < 80):
+                    continue
+            if tall_edge and colors.min() < 110:
+                continue
+            if np.abs(colors - colors[0]).max() > (42 if tall_edge else 32):
+                continue
+            chroma = colors / np.maximum(colors.sum(axis=1, keepdims=True), 1.)
+            if np.max(np.linalg.norm(chroma - chroma[0], axis=1)) <= (.046 if tall_edge else .04):
+                count += 1
+        if count >= .60 * len(rows):
+            return True
+    return False
+
+
+def _platen_rgbd_edge(body, y, x, valid, target, heights, color):
+    """Test if a narrow secondary body belongs to a single RGB-D depth edge.
+
+    An interpolated D405 occlusion boundary can be higher than the clipped
+    glare on bare metal. Trace through the return itself, up to the measured
+    foreground. A separate colour edge, flat face or step back down breaks
+    the trace. No fixed specimen colour or expected placement is used.
+    """
+    rows = np.unique(y)
+    if (len(rows) < 8 or len(body) > 8 * len(rows)
+            or np.ptp(body[:, 2]) < .008 or np.ptp(x) > 16):
+        return False
+    delta = body - body.mean(axis=0)
+    normal = np.linalg.svd(delta, full_matrices=False)[2][-1]
+    residual = np.percentile(np.abs(delta @ normal), 90)
+    if residual < .0007:
+        return False
+    # A flare can fan out from a thin ramp across several scanlines.
+    # Trace wider rows only on bright, rough metal with a tall silhouette.
+    rgb = color[y, x]
+    metal_fraction = np.mean((rgb.min(1) >= 165) & (np.ptp(rgb, axis=1) < 60))
+    wide = len(rows) >= 16 and residual >= .0015 and metal_fraction >= .8
+    # A short flare tapers across the silhouette. Its last rows may be
+    # only one pixel wide. Require a continuous, fully observed rise on
+    # two thirds of the rows, including the surface beyond that pixel.
+    taper = (len(rows) < 16 and residual >= .001 and metal_fraction >= .9
+             and np.ptp(x) <= 10 and np.ptp(body[:, 2]) >= .010
+             and np.mean(rgb.max(1) >= 248) >= .5)
+    if not (wide or taper) and len(body) > 4 * len(rows):
+        return False
+    width = 16 if wide else 8 if taper else 5
+    offsets = np.arange(-12, 27 if wide else 17)
+    for direction in (-1, 1):
+        count = continuous = 0
+        for row in rows:
+            cols = x[y == row]
+            if len(cols) > width or len(cols) != np.ptp(cols) + 1:
+                continue
+            first = int(cols.min() if direction > 0 else cols.max())
+            span = first + direction * offsets
+            if min(span[:29]) < 0 or max(span[:29]) >= valid.shape[1]:
+                continue
+            span = span[(span >= 0) & (span < valid.shape[1])]
+            z = heights[row, span]
+            floor = np.flatnonzero(np.abs(z[:12]) <= .003)
+            foreground = np.flatnonzero(target[row, span] & (z >= .030))
+            if not len(floor) or not len(foreground) or foreground[0] <= 12 + len(cols):
+                continue
+            a, b = floor[-1], foreground[0]
+            if a > 10 or a < 2 or not np.all(np.abs(z[a-2:a+1]) <= .003):
+                continue
+            strip = span[a:12+len(cols)]
+            if not valid[row, strip].all() or target[row, strip].any():
+                continue
+            ramp = z[a:b+1]
+            steps = np.diff(ramp[np.isfinite(ramp)])
+            if (steps.min() < (-.001 if wide else -.0006) or (steps > .001).sum() < 6
+                    or np.max(steps) > (.022 if wide else .018) or np.count_nonzero(~np.isfinite(ramp)) > 3):
+                continue
+            metal = color[row, strip].astype(float)
+            chroma = metal / np.maximum(metal.sum(axis=1, keepdims=True), 1.)
+            if (metal.min() < 110 or np.linalg.norm(chroma - chroma.mean(0), axis=1).max() > .04
+                    or np.linalg.norm(metal.mean(0) - color[row, span[b]]) < 80):
+                continue
+            if taper and (np.isfinite(ramp).all() and ramp[-1] >= .039
+                          and steps.max() <= .010 and (steps > .001).sum() >= 8
+                          and metal.min() >= 160
+                          and np.linalg.norm(chroma - chroma.mean(0), axis=1).max() < .025):
+                continuous += 1
+            # Count a narrow strip even when only one measured pixel falls
+            # between the flat plate and the 6 mm cut. The six rising steps
+            # span the full depth transition into the foreground.
+            if wide or (len(cols) <= 5 and len(body) <= 4 * len(rows)):
+                count += 1
+        if continuous >= 6 and continuous * 3 >= 2 * len(rows):
+            return True
+        if count >= 8 and (count > len(rows) / 2 or (wide and count * 2 == len(rows))):
+            return True
+    return False
+
+
+def _platen_saturated_ramp(body, y, x, valid, target, heights, color, highlight, plate):
+    """Resolve a flared disparity edge inside a single clipped platen highlight.
+
+    An actual white face can clip too. Require depth returning smoothly to
+    metal on one side and an independent, taller target on the other side
+    of the same epipolar rows, in addition to a non-planar return.
+    """
+    rows = np.unique(y)
+    if (len(rows) < 8 or max(np.ptp(y), np.ptp(x)) > 32 or
+            np.mean(highlight[y, x]) < .9 or np.count_nonzero(highlight & plate) < 90):
+        return False
+    z = heights[y, x]
+    if z.min() > .007 or z.max() > .020 or np.ptp(z) < .006:
+        return False
+    delta = body - body.mean(axis=0)
+    normal = np.linalg.svd(delta, full_matrices=False)[2][-1]
+    if np.percentile(np.abs(delta @ normal), 90) < .0015:
+        return False
+    for direction in (-1, 1):
+        supported = count = 0
+        for row in rows:
+            cols = x[y == row]
+            first, last = sorted((cols.min(), cols.max()), reverse=direction < 0)
+            outside = first - direction * np.arange(19)
+            inside = last + direction * np.arange(23)
+            if min(outside.min(), inside.min()) < 0 or max(outside.max(), inside.max()) >= valid.shape[1]:
+                continue
+            base = np.flatnonzero(plate[row, outside])
+            edge = np.flatnonzero(target[row, inside] & (heights[row, inside] >= .029))
+            if not len(base) or not len(edge) or base[0] < 2:
+                continue
+            ramp = outside[:base[0]+1]
+            if not valid[row, ramp].all() or target[row, ramp].any():
+                continue
+            slope = np.diff(heights[row, ramp])
+            if slope.min() < -.004 or slope.max() > .0006:
+                continue
+            if np.count_nonzero(highlight[row, ramp]) < .5 * len(ramp):
+                continue
+            gap = inside[:edge[0]+1]
+            if valid[row, gap].all() and np.max(np.diff(heights[row, gap])) < .004:
+                continue
+            if np.linalg.norm(color[row, gap[-1]].astype(float) - color[row, cols].mean(axis=0)) < 60:
+                continue
+            count += 1
+            supported += len(cols)
+        if count >= 6 and supported > len(body) / 2:
+            return True
+    return False
+
+
+def filter_platen_glare(node, points, valid, color, rgbd, indices, *, preserved=(), traced=None):
     """Reject isolated stereo artifacts, not white objects or specimen points.
 
     indices refer to valid RGB-D pixels, before the scene cloud is voxelized.
@@ -185,16 +395,49 @@ def filter_platen_glare(node, points, valid, color, rgbd, indices, *, preserved=
     background = node.region.contains_xy(points) & ~rgbd
     plate.flat[pixels] = background & (np.abs(heights) <= .003)
     metal = background & (heights >= -.003) & (heights <= .006)
+    target_image = np.zeros_like(valid)
+    target_image[valid] = rgbd
+    height_image = np.full(valid.shape, np.nan)
+    height_image[valid] = heights
     kept = []
     for index, (body, ids) in enumerate(zip(node.platen_obstacles, indices, strict=True)):
         # No target pixels, large bodies, or coherent white surfaces.
-        if index in preserved or rgbd[ids].any() or len(ids) > 320:
+        if rgbd[ids].any() or len(ids) > 320:
+            kept.append(body)
+            continue
+        if _off_mask_plate_reflection(node, points, valid, color, rgbd, ids, streak=True):
+            node.log('PLATEN_GLARE_FILTERED', kind='rough_specular_streak', points=len(ids))
+            continue
+        if index in preserved:
             kept.append(body)
             continue
         y, x = np.unravel_index(pixels[ids], valid.shape)
+        if _platen_rgbd_edge(body, y, x, valid, target_image, height_image, color):
+            if traced is not None:
+                traced.add(index)
+            node.log('PLATEN_GLARE_FILTERED', kind='rgbd_depth_edge', points=len(ids))
+            continue
         counts = np.bincount(labels[y,x], minlength=2)
         highlight = counts[1:].argmax() + 1
         clipped = counts[highlight] >= .75 * len(ids)
+        if clipped and _platen_saturated_ramp(body, y, x, valid, target_image, height_image,
+                                               color, labels == highlight, plate):
+            if traced is not None:
+                traced.add(index)
+            node.log('PLATEN_GLARE_FILTERED', kind='saturated_ramp', points=len(ids))
+            continue
+        # A thin stereo tail can span many rows. Do not widen the ordinary
+        # 18-pixel glare filter or remove independent off-mask objects.
+        # Saturated metal may continue into a narrow stereo tail. Require
+        # a separate tall target, a depth break and a continuous bare-metal
+        # ramp on the same rows before dropping that particular return.
+        if (heights[ids].min() <= .007 and heights[ids].max() < .026 and (
+                (not clipped and _platen_edge_streak(body, y, x, valid, target_image, height_image, color))
+                or _platen_edge_streak(body, y, x, valid, target_image, height_image, color, tall_edge=True))):
+            if traced is not None:
+                traced.add(index)
+            node.log('PLATEN_GLARE_FILTERED', kind='silhouette_edge', points=len(ids))
+            continue
         if (np.any(np.ptp(body, axis=0) > [.014,.014,.026]) if clipped
                 else max(np.ptp(x), np.ptp(y)) > 18):
             kept.append(body)
@@ -229,11 +472,11 @@ def filter_platen_glare(node, points, valid, color, rgbd, indices, *, preserved=
     node.platen_obstacles = kept
 
 
-def _off_mask_plate_reflection(node, points, valid, color, rgbd, ids):
+def _off_mask_plate_reflection(node, points, valid, color, rgbd, ids, *, streak=False):
     """A coarse 20 mm proposal on a reflection cannot identify a second target.
 
-    This only disqualifies contacts. The entire return remains an obstacle,
-    including when it would otherwise pass the optional stereo glare filter.
+    Removing a collision return additionally requires an irregular bright
+    streak rooted in the saturated plate, outside the specimen silhouette.
     """
     from scipy import ndimage
 
@@ -244,7 +487,8 @@ def _off_mask_plate_reflection(node, points, valid, color, rgbd, ids):
             or len(ids) > 320 or rgbd[ids].any()):
         return False
     heights = points[:,2] - node.region.z
-    if heights[ids].min() > .007 or heights[ids].max() > .012:
+    if (heights[ids].min() > .007 or heights[ids].max() > .020
+            or np.percentile(heights[ids], 90) > .014):
         return False
     pixels = np.flatnonzero(valid)
     y, x = np.unravel_index(pixels[ids], valid.shape)
@@ -254,7 +498,15 @@ def _off_mask_plate_reflection(node, points, valid, color, rgbd, ids):
     labels, _ = ndimage.label(clipped, structure=np.ones((3,3),bool))
     counts = np.bincount(labels[y,x], minlength=2)
     label = counts[1:].argmax()+1
-    if counts[label] < (2/3) * len(ids):
+    # A saturated core can have a few near-white edge pixels.
+    rgb = color[y,x]
+    if counts[label] < (2/3) * len(ids) and (
+            counts[label] < .50 * len(ids) or
+            np.count_nonzero((rgb.min(1) >= 205) & (rgb.max(1) >= 235)) < .60 * len(ids)):
+        return False
+    if streak and (len(ids) > 200 or np.ptp(np.median(rgb,axis=0)) > 24
+                   or np.max(np.ptp(points[ids,:2],axis=0)) > .023
+                   or np.percentile(rgb.max(1),10) >= 248):
         return False
     plate = np.zeros_like(valid)
     plate.flat[pixels] = node.region.contains_xy(points) & ~rgbd & (np.abs(heights) <= .003)
@@ -266,7 +518,44 @@ def _off_mask_plate_reflection(node, points, valid, color, rgbd, ids):
         return False
     design = np.column_stack((x,y,np.ones(len(ids))))
     fit, _, rank, _ = np.linalg.lstsq(design, heights[ids], rcond=None)
-    return rank == 3 and np.percentile(np.abs(heights[ids] - design @ fit), 90) >= .0007
+    residual = np.percentile(np.abs(heights[ids] - design @ fit), 90)
+    return rank == 3 and residual >= (.0012 if streak else .0007)
+
+
+def platen_edge_resolver(node, points, valid, color, target, within):
+    from platen_rgbd import highlight_edges
+
+    def resolve(components):
+        edges = highlight_edges(node.region, points, valid, color, target, within, components)
+        if edges:
+            node.log('PLATEN_GLARE_FILTERED', kind='shared_rgbd_boundary',
+                     points=sum(len(components[i]) for i in edges), components=len(edges))
+        # Consult the original RGB-D streak tests before seed assignment,
+        # too. Restrict this early decision to traced foreground boundaries.
+        if len(edges) < len(components) and isinstance(target, np.ndarray):
+            from types import SimpleNamespace
+            groups = [within[c] for c in components]
+            bodies = [points[ids] for ids in groups]
+            traced = set()
+            study = SimpleNamespace(region=node.region, platen_obstacles=bodies, log=lambda *a, **kw: None)
+            filter_platen_glare(study, points, valid, color, target, groups, traced=traced)
+            for i in traced - edges:
+                node.log('PLATEN_GLARE_FILTERED', kind='traced_rgbd_boundary', points=len(bodies[i]))
+            # A separately traced stereo tail can touch the metal rim in
+            # image space. Re-label the remaining pixels once, without
+            # letting the tail obscure the shape of the rim. A neighbour
+            # still has to pass the full independent RGB-D boundary test.
+            if traced - edges and len(traced | edges) < len(components):
+                pending = sorted(set(range(len(components))) - traced - edges)
+                confirmed = highlight_edges(node.region, points, valid, color, target, within,
+                                            [components[i] for i in pending])
+                for j in confirmed:
+                    i = pending[j]
+                    node.log('PLATEN_GLARE_FILTERED', kind='resolved_rgbd_boundary', points=len(bodies[i]))
+                    edges.add(i)
+            edges.update(traced)
+        return edges
+    return resolve
 
 
 def register_platen_grasps(node, folder, metadata, grasps, *, registered=None):
@@ -309,21 +598,27 @@ def register_platen_grasps(node, folder, metadata, grasps, *, registered=None):
 
     target[target] = platen_body(points[target], seeds, obstacles=node.platen_obstacles,
                                  accepted=accepted, obstacle_indices=indices,
-                                 off_mask_contact=reject_background if registered is not None else None)
+                                 off_mask_contact=reject_background if registered is not None else None,
+                                 optical_edges=platen_edge_resolver(node, points, valid, color,
+                                                                    frame.get('target'), within)
+                                 if registered is not None else None)
     if registered is not None:
-        # Colour guides contact selection, never erodes the 3-D collision body.
+        # The printer detector already selected this specimen in RGB-D.
+        # Check against the independent 3-D body, but never grow it back
+        # onto connected plate returns after GraspNet has used the mask.
         rgbd = frame['target']
         if (rgbd.shape != target.shape or np.count_nonzero(rgbd & target) <
                 max(45, .5 * np.count_nonzero(rgbd), .5 * np.count_nonzero(target))):
             raise ValueError('RGB-D specimen and measured platen body disagree')
         np.save(folder/'grasp-target-mask.npy',rgbd)
-        # Contact depth is measured on the RGB-D silhouette in this capture.
-        # The full connected cloud still defines clearance and collisions.
-        frame['platen_contacts'] = points[rgbd & target]
+        target = rgbd.copy()
+        for ids in indices:
+            target[within[ids]] = False  # Independent bodies have their own geometry.
+        frame['platen_contacts'] = points[target]
         filter_platen_glare(node, points, valid, color, rgbd, [within[idx] for idx in indices],
                             preserved=preserved)
     grasps = np.asarray(rows)[accepted]
-    node.log('PLATEN_CONTACTS', eligible=len(seeds), accepted=len(accepted),
+    node.log('PLATEN_CONTACTS', eligible=len(seeds), accepted=len(accepted), specimen_points=int(target.sum()),
              obstacles=len(node.platen_obstacles))
     frame.update(world_camera=w, meta=meta, target=target)
     node.fused = fuse_clouds([frame])
@@ -403,6 +698,9 @@ class Search(SurfaceSelection,GraspStlSelection,GraspMtcBridge,RecoveryHome,TriV
             for op in ('scan','pick','mtc_observe_plan','graspnet_mtc_plan','graspnet_mtc_pick'):
                 def cb(req,res,op=op,side=side):res.success,res.message=self.command(op,side=side);return res
                 self.search_services.append(self.create_service(Trigger,f'/grasp_search/{side}/{op}',cb,callback_group=group))
+        from printer_alignment import register_service
+        self.alignment = None
+        self.search_services.append(register_service(self, group))
         for op in ['save','preview','start','stop','capture','pick','pick_plan','pick_place','pick_place_plan','place_held','place_held_plan','place_utm','place_utm_plan','place_held_face','place_held_face_plan','plan_all_held_faces','resume_lift','localize_scale','home_left','home_right','home_both']:
             def cb(req,res,op=op):res.success,res.message=self.command(op);return res
             self.search_services.append(self.create_service(Trigger,'/grasp_search/'+op,cb,callback_group=group))
@@ -411,6 +709,8 @@ class Search(SurfaceSelection,GraspStlSelection,GraspMtcBridge,RecoveryHome,TriV
         self.init_place_target();self.init_held_place(group)
         self.mtc_transfer = {'phase': 'IDLE', 'busy': False}
         self.transfer_services = register_transfer_service(self, group)
+        from contact_preparation import ContactPreparation
+        self.contact_prep = ContactPreparation(self, group)
         self.camera_service = register_camera_service(self, group)
         self.register_display_service(group);self.draw_region();self.create_timer(.5,self.search_tick)
         self.a.output.mkdir(parents=True,exist_ok=True);self.search_tick()
@@ -481,7 +781,7 @@ class Search(SurfaceSelection,GraspStlSelection,GraspMtcBridge,RecoveryHome,TriV
         if ready and recovery.get('busy') and (not getattr(self,'recovery_attempt_id',None) or self.recovery_attempt_id!=recovery.get('attempt_id') or not recovery.get('homing_allowed')):raise RuntimeError('Motor recovery owns planning; normal motion is blocked')
         if ready and (not s.get('enabled') or s.get('fault') or s.get('hold_requested') or not s.get('gravity_ready') or any(s.get('tracking',{}).values())):raise RuntimeError('Owner not ready/idle; finish manual motion or restore planning first')
         return s,q
-    def command(self,op,side=None,*,transfer=None,backend=None):
+    def command(self,op,side=None,*,transfer=None,backend=None,alignment=None):
         with self.lock:
             if op=='stop':
                 self.mtc_run_id = None
@@ -508,10 +808,9 @@ class Search(SurfaceSelection,GraspStlSelection,GraspMtcBridge,RecoveryHome,TriV
                 return True,str(self.a.region)
             printer_pick = (transfer is not None and transfer['destination'] == 'held_home'
                             and transfer['source'] != 'utm_platen')
-            held_continuation = transfer is not None and transfer['source'] == 'held'
             # This workflow explicitly pins the printer revisions and applies
             # its own fresh D405 bed measurement while holding the route lease.
-            named = not printer_pick and op in SURFACE_OPERATIONS and getattr(getattr(self,'region',None),'surface',None) is not None
+            named = not printer_pick and not (transfer and 'contact' in transfer) and op in SURFACE_OPERATIONS and getattr(getattr(self,'region',None),'surface',None) is not None
             try:
                 if home_recovery:
                     if self.moving or self.goal or self.point_release_pending:
@@ -537,6 +836,8 @@ class Search(SurfaceSelection,GraspStlSelection,GraspMtcBridge,RecoveryHome,TriV
                 self.detail=str(e);self.get_logger().warning('Request rejected: '+self.detail)
                 return False,self.detail
             self.mtc_run_id = None
+            if op == 'align_printers':
+                self.alignment = alignment
             self.guard_surface = named
             self.busy=True;self.stop_event.clear()
             if transfer is not None:
@@ -643,7 +944,7 @@ class Search(SurfaceSelection,GraspStlSelection,GraspMtcBridge,RecoveryHome,TriV
         held_pick = op in TRANSFER_OPERATIONS and self.mtc_transfer['destination'] == 'held_home'
         printer_pick = held_pick and self.mtc_transfer['source'] != 'utm_platen'
         backend = vision_backend or (self.mtc_transfer.get('vision_backend', 'graspnet') if held_pick else grasp_backend(self))
-        held_continuation = op in TRANSFER_OPERATIONS and self.mtc_transfer.get('source') == 'held'
+        held_continuation = op in TRANSFER_OPERATIONS and (self.mtc_transfer.get('source') == 'held' or 'contact' in self.mtc_transfer)
         self.verification=None
         self.run_dir=self.a.output/(time.strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:6]);self.run_dir.mkdir()
         import hashlib
@@ -709,6 +1010,9 @@ class Search(SurfaceSelection,GraspStlSelection,GraspMtcBridge,RecoveryHome,TriV
                     self.assert_scan_empty()
                 self.go_home(op)
                 self.recovery_required = False
+            elif op=='align_printers':
+                from printer_alignment import run_alignment
+                run_alignment(self)
             elif op=='localize_scale':
                 self.subprocess(['/usr/bin/python3',str(ROOT/'tools/scale_localize.py')],75)
                 self.phase='SCALE_LOCALIZED';self.detail='Scale scene updated; no robot motion'
@@ -819,6 +1123,8 @@ class Search(SurfaceSelection,GraspStlSelection,GraspMtcBridge,RecoveryHome,TriV
                     self.get_logger().warning('Wrist capture cleanup failed: '+str(exc))
                 finally:
                     self.wrist_capture = None
+            if op == 'align_printers':
+                self.alignment.update(status='succeeded' if self.phase=='ALIGNED' else 'error', message=self.detail)
             if op in TRANSFER_OPERATIONS:
                 self.mtc_transfer.update(phase=self.phase, detail=self.detail, busy=False)
             with getattr(self, "lock", nullcontext()):
@@ -952,6 +1258,9 @@ class Search(SurfaceSelection,GraspStlSelection,GraspMtcBridge,RecoveryHome,TriV
         direct = getattr(self, 'direct_platen_pick', False) is True and backend == 'graspnet'
         if direct:
             meta=register_capture(data['xyz'],data['color'],data['mask'],meta,self.region,platen_rim=True)
+            # The release-coordinate fallback uses this same registered view
+            # even if grasp assignment fails before register_platen_grasps.
+            (folder/'registered-metadata.json').write_text(json.dumps(meta,indent=2))
         else:
             meta=register_capture(data['xyz'],data['color'],data['mask'],meta,self.region)
             (folder/'registered-metadata.json').write_text(json.dumps(meta,indent=2))
@@ -1141,12 +1450,19 @@ class Search(SurfaceSelection,GraspStlSelection,GraspMtcBridge,RecoveryHome,TriV
         if hasattr(self,'run_dir'):
             with open(self.run_dir/'events.jsonl','a') as f:f.write(json.dumps({'timestamp':time.time(),'event':event,**data})+'\n')
     def search_tick(self):
+        with self.lock:
+            if not self.busy and not self.recovery_required and not getattr(self,'recovery_attempt_id',None):
+                self.camera_controls.recover_arrivals()
         self.refresh_search_surface()
         self.publish()
     def publish(self):
         with self.publish_lock:self._publish()
     def _publish(self):
         status={'arm':self.side,'grasp_backend':grasp_backend(self),'phase':self.phase,'detail':self.detail,'busy':self.busy,'recovery_required':self.recovery_required,'worker_pid':os.getpid(),'timestamp':time.time(),'region':self.region.dump(),'reachable':[r['index'] for r in self.reports if r['reachable']],'candidates':len(self.candidates),'calibrated':False,'grasp_execution_enabled':True}
+        if getattr(self, 'alignment', None):
+            status['alignment'] = self.alignment.copy()
+            if self.alignment['status'] == 'capturing':
+                status['alignment'].update(message=self.detail, phase=self.phase)
         status['region_revision']=getattr(self,'surface_revision',None)
         status['region_error']=getattr(self,'surface_error',None)
         if hasattr(self, 'models'):

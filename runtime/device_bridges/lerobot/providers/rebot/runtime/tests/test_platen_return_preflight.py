@@ -711,3 +711,12 @@ def test_platen_queue_waits_for_loaded_and_empty_returns(monkeypatch, tmp_path, 
     assert len(results[7].checked_return['_platen_retreat']) == 3
     assert results[7].checked_return['_platen_attachment'].link_name == 'left_tcp'
     assert not n.snapshot.world.collision_objects
+
+
+def test_standalone_platen_return_with_paired_protocol_worker(monkeypatch):
+    # A held-place continuation uses a resident worker without a candidate lane.
+    n, _, _ = mtc_trial(monkeypatch, .039643)
+    n.pick_planner = type('ResidentWorker', (), dict(platen_sweeps=True, paired_return=True))()
+    n.prepare()
+    assert [op for op, _ in n.actions] == ['validate_retreat', 'validate_retreat', 'validate_transfer']
+    assert n.actions[-1][1]['platen_sweeps'] and 'empty_return' not in n.actions[-1][1]

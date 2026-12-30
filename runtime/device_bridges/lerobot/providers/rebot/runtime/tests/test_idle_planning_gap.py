@@ -108,6 +108,52 @@ def test_distinct_gaps_in_retained_post_transfer_session(node,tmp_path):
     assert_no_release(n)
 
 
+@pytest.mark.parametrize('retry', [False, True])
+def test_multi_timeout_keeps_power_and_requires_new_hold_acks(node,tmp_path,retry):
+    from types import SimpleNamespace
+    n = start(node,tmp_path)
+    idle(n,True)
+    before = retained(n)
+    frame,when,identity,anchor = n.link.last_idle
+    n.link.last_idle = (frame,when-3.89,identity,anchor)
+    def timeout():
+        return failed_read({i:CallError(POSITION_TIMEOUT) for i in (1,2,3,4,7)},n.readers['left'].q)
+    n.stopped_preflight = lambda *a: pytest.fail('Hardware reset called')
+    gap(n,error=timeout())
+    if retry:
+        gap(n,error=timeout())
+        tick(n)
+        assert n.fault and n.reset_errors('both',None,SimpleNamespace()).success
+    for i in (1,2):
+        tick(n)
+        assert n.fault and n.link.streak==i
+    tick(n)
+    assert not n.fault and n.hold_requested and n.recovery_rearm
+    assert retained(n)==before and not any(n.tracking.values())
+    assert_no_release(n)
+
+
+@pytest.mark.parametrize('side',['left','right'])
+def test_reset_after_status_loss_and_full_read_queue_retains_both_arms(node,tmp_path,side):
+    from types import SimpleNamespace
+    from rebot_vr_mock.link_recovery import feedback_gap
+    from rebot_vr_mock.rs_status import StatusTimeout
+    n=start(node,tmp_path)
+    idle(n,True)
+    before=retained(n)
+    n.stopped_preflight=lambda *_:pytest.fail('Hardware reset called')
+    msg='robstride_get_param_f32_host_id failed: socketcan write failed: No buffer space available (os error 105)'
+    missing(n,side,StatusTimeout(n.channels[side],set(range(1,7)),2,{}))
+    gap(n,side,failed_read({3:CallError(msg)},n.readers[side].q))
+    tick(n)
+    result=n.reset_errors('both',None,SimpleNamespace())
+    assert result.success, result.message
+    for _ in range(3):tick(n)
+    assert not n.fault and n.hold_requested and retained(n)==before
+    assert_no_release(n)
+    assert not feedback_gap(msg.replace('robstride_get_param_f32_host_id','send_mit'))
+
+
 def missing_joint(n,side,mid,**extra):
     from rebot_vr_mock.rs_status import StatusTimeout
     error=StatusTimeout(n.channels[side],{mid},2,{})

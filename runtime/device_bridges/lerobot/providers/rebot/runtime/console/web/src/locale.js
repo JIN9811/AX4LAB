@@ -5,7 +5,15 @@ export function displayLabel(value) {
  if(typeof value!=='string')return value;
  return Object.hasOwn(EN,value)?EN[value]:value;
 }
+const tableStageLabels={
+ 'Detach specimen at table':'작업대에 시편 분리','Allow contact for table regrasp':'작업대 재파지 접촉 허용',
+ 'Attach specimen at table':'작업대 시편 장착','Restore table collision checks':'작업대 충돌 검사 복원',
+ 'Carry to table':'작업대로 운반','Place on table':'작업대에 안착','Open gripper at table':'작업대에서 그리퍼 열기',
+ 'Retreat from table':'작업대에서 후퇴','Approach table regrasp':'작업대 재파지 접근','Grasp pose at table':'작업대 파지 자세',
+ 'Close gripper at table':'작업대에서 그리퍼 닫기','Lift from table':'작업대에서 들어 올리기',
+};
 export const EN = {
+ ...Object.fromEntries(Object.entries(tableStageLabels).map(([en,ko])=>[ko,en])),
  'HOME 경유 후 도착 자세':'Through HOME to','HOME에서 정지':'Stop at HOME',
  ...legacyLabels,
  '저장 자세 없음: {poses}':'Missing saved pose: {poses}',
@@ -56,7 +64,7 @@ export const EN = {
  '로봇 이동·교시·복구가 진행 중입니다. 완료 후 복구할 수 있습니다.':'Robot motion, teaching or recovery is in progress. Recovery is available after it finishes.',
  '토크가 꺼진 팔이 있습니다. 토크 ON 후 실행하세요. 복구는 토크를 켜지 않습니다.':'An arm has torque OFF. Enable torque before execution. Recovery does not enable torque.',
  '중력 보상 피드백을 기다리고 있습니다. 제어기 상태를 확인하세요.':'Waiting for gravity compensation feedback. Check the controller status.',
- '제어기가 HOLD 상태입니다. 복구하면 현재 자세를 유지한 채 실행 대기로 돌아갑니다.':'Controller in HOLD. Recover keeps the current pose.',
+ '제어기가 HOLD 상태입니다. 복구하면 현재 자세를 유지한 채 실행 대기로 돌아갑니다.':'The controller is in HOLD. Recover keeps the current pose.',
  '제어기가 HOLD 상태입니다. 복구 서비스 연결을 확인하세요.':'The controller is in HOLD. Check the recovery service connection.',
  '중단된 작업 상태가 남아 있습니다. 복구하면 현재 자세를 유지한 채 실행 대기로 돌아갑니다.':'Task interrupted. Recover keeps the current pose.',
  '중단된 작업 상태가 남아 있습니다. 복구 서비스 연결을 확인하세요.':'An interrupted task state remains. Check the recovery service connection.',
@@ -330,6 +338,21 @@ export const EN = {
  '세션을 가져오지 못했습니다.':'Could not retrieve the session.','서버 응답을 읽을 수 없습니다.':'Could not read the server response.','요청 오류 ({status})':'Request failed ({status})','기록 목록을 가져오지 못했습니다.':'Could not load recordings.',
 };
 const KO = {
+ 'Reset specimen':'시편 초기화','Auto reset on pickup':'새 파지 시작 시 자동 초기화',
+ 'Task specimen reset before pickup.':'새 파지 전에 작업 시편을 초기화했습니다.',
+ 'Task specimen cleared. No robot motion.':'작업 시편을 지웠습니다. 로봇은 움직이지 않았습니다.',
+ 'Specimen reset was not confirmed.':'시편 초기화 결과를 확인하지 못했습니다.',
+ 'Clear the task point cloud and collision object after retrieving the specimen. No robot motion.':'실제 시편을 회수한 뒤 작업 점군과 충돌 물체를 지웁니다. 로봇은 움직이지 않습니다.',
+ 'Compression axis':'압축 축','Z · Direct to UTM':'Z · UTM 직행','X · Table regrasp':'X · 작업대 재파지','Y · Table regrasp':'Y · 작업대 재파지',
+ 'All branches use the same table point in world coordinates. No second scan.':'모든 브랜치가 동일한 월드 좌표의 작업대 지점을 사용합니다. 추가 촬영은 없습니다.',
+ 'Table X (mm)':'작업대 X (mm)','Table Y (mm)':'작업대 Y (mm)','Print yaw (°)':'출력 회전각 (°)',
+ 'Specimen rotation relative to the printer bed.':'프린터 베드를 기준으로 한 시편 회전각입니다.',
+ ...tableStageLabels,
+ 'Load':'불러오기','Play loaded':'로드된 모델 재생','Load & play':'불러오고 재생','Unload':'모델 해제',
+ 'Inference server':'추론 서버','Model file':'모델 파일','VLA operation':'VLA 동작','Task Instruction':'작업 지시문',
+ 'Duration (s)':'재생 시간 (초)','0 = until canceled':'0 = 취소할 때까지','VLA worker offline':'VLA 워커 연결 안 됨',
+ 'Use loaded model':'로드된 모델 사용','Server model':'서버 모델','Live instruction':'실시간 지시문','Apply instruction':'지시문 적용',
+ 'Instruction accepted':'지시문 수신 완료','No robot configured':'로봇 미지정','Model loaded':'모델 로드됨',
  'Ready':'준비됨',
  'Flow control':'흐름 제어','Motion':'동작','Vision & scene':'비전 및 장면','Tasks & measurements':'작업 및 측정',
  'Favorites':'즐겨찾기','Favorite {name}':'{name} 즐겨찾기','Remove from favorites':'즐겨찾기에서 제거','Add to favorites':'즐겨찾기에 추가',

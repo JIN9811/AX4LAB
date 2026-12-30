@@ -1,6 +1,7 @@
 """Camera policy and live state owned by the physical grasp worker."""
 import json
 import time
+from pathlib import Path
 
 from rcl_interfaces.msg import ParameterType
 from rcl_interfaces.srv import SetParametersAtomically
@@ -12,6 +13,20 @@ from wrist_capture_session import WristCamera, WristCaptureSession
 WRISTS = {'d405_left': 'left', 'd405_right': 'right'}
 
 
+def wrist_usb_devices(root=Path('/sys/bus/usb/devices')):
+    """USB arrivals are hints only. WristStream still selects the configured serial."""
+    found = set()
+    for product in root.glob('*-*/idProduct'):
+        device = product.parent
+        try:
+            if (product.read_text().strip() == '0b5b'
+                    and (device/'idVendor').read_text().strip() == '8086'):
+                found.add((device.name, (device/'devnum').read_text().strip()))
+        except OSError:
+            continue  # Removed during enumeration.
+    return found
+
+
 class CameraControls:
     def __init__(self, output, python):
         self.output = output
@@ -19,6 +34,8 @@ class CameraControls:
         self.settings = output/'wrist-cameras.json'
         self.resident = {}
         self.errors = {}
+        self.usb_at_start = {}
+        self.next_probe = 0.
         saved = read_json(self.settings)
         self.modes = {side: saved.get(side) if saved.get(side) in {'auto', 'connected', 'disabled'} else 'auto'
                       for side in WRISTS.values()}
@@ -73,10 +90,31 @@ class CameraControls:
         camera = self.resident.get(side)
         if camera is not None and camera.status(time.time())[0] != 'error':
             return
+        self.usb_at_start[side] = wrist_usb_devices()
         if camera is not None:
             camera.close()
         self.resident[side] = WristCamera(self.python, side, self.output/'camera-workers.log')
         self.errors.pop(side, None)
+
+    def recover_arrivals(self):
+        """Reopen a failed pinned stream once per USB attachment, even after a run ended."""
+        now = time.monotonic()
+        if now < self.next_probe:
+            return
+        self.next_probe = now + 2.
+        failed = [side for side, mode in self.modes.items() if mode == 'connected'
+                  and (side not in self.resident or self.resident[side].status(time.time())[0] == 'error')]
+        if not failed:
+            return
+        present = wrist_usb_devices()
+        for side in failed:
+            if present - self.usb_at_start.get(side, set()):
+                try:
+                    self.ensure_pinned(side)
+                except (OSError, RuntimeError) as exc:
+                    self.errors[side] = str(exc)
+            else:
+                self.usb_at_start[side] = present
 
     def recover_d555(self, *, force=False):
         if not self.d555_enabled():
